@@ -35,6 +35,7 @@ const RU = {
   playMin: "мин",
   playHr: "ч",
   openProfileByScore: "Открыть профиль игрока",
+  writeMessage: "Написать",
 };
 const EN: typeof RU = {
   loading: "Loading profile…",
@@ -68,6 +69,7 @@ const EN: typeof RU = {
   playMin: "min",
   playHr: "h",
   openProfileByScore: "Open beatmap page",
+  writeMessage: "Message",
 };
 
 interface UserProfileProps {
@@ -79,6 +81,9 @@ interface UserProfileProps {
   onOpenUrl: (url: string) => void;
   /** Open the beatmap page (and its leaderboard) inside the island. */
   onOpenScore?: (score: OsuUserScore) => void;
+  /** Open the chat and write a PM to this player (hidden for the own profile). */
+  onWriteMessage?: (user: { id: number; username: string }) => void;
+  isOwn?: boolean;
 }
 
 function flag(code?: string | null): string {
@@ -192,6 +197,8 @@ export function UserProfile({
   onBack,
   onOpenUrl,
   onOpenScore,
+  onWriteMessage,
+  isOwn,
 }: UserProfileProps) {
   const T = dict(useLang(), RU, EN);
   const p = data?.profile ?? null;
@@ -277,6 +284,15 @@ export function UserProfile({
           {onBack && (
             <button type="button" className="imaps__ghost" onClick={onBack}>
               {T.back}
+            </button>
+          )}
+          {onWriteMessage && !isOwn && (
+            <button
+              type="button"
+              className="imaps__ghost is-accent"
+              onClick={() => onWriteMessage({ id: p.id, username: p.username })}
+            >
+              {T.writeMessage}
             </button>
           )}
           <button

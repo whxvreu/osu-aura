@@ -252,6 +252,28 @@ export async function osuChatSend(channelId: number, message: string): Promise<C
   return invoke<ChatMessage>("osu_chat_send", { channelId, message });
 }
 
+export async function osuChatNew(
+  targetId: number,
+  message: string,
+): Promise<{ channelId: number; message: ChatMessage }> {
+  if (!IS_TAURI) {
+    return {
+      channelId: 1024,
+      message: {
+        id: Date.now(),
+        senderId: 2,
+        senderName: "vibecoddd",
+        avatarUrl: null,
+        colour: "#8E6BFF",
+        content: message,
+        timestamp: new Date().toISOString(),
+        action: false,
+      },
+    };
+  }
+  return invoke<{ channelId: number; message: ChatMessage }>("osu_chat_new", { targetId, message });
+}
+
 export async function osuBeatmapLookup(beatmapId: number): Promise<{ setId: number; beatmapId: number }> {
   if (!IS_TAURI) return { setId: 2620668, beatmapId };
   return invoke<{ setId: number; beatmapId: number }>("osu_beatmap_lookup", { beatmapId });
@@ -374,6 +396,7 @@ export const api = {
   osuChatMessages,
   osuChatSetCookie,
   osuChatSend,
+  osuChatNew,
   osuBeatmapLookup,
   osuChatLogout,
   osuDownload,

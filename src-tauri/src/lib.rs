@@ -146,6 +146,7 @@ pub fn run() {
             osu_api::osu_chat_channels,
             osu_api::osu_chat_messages,
             osu_api::osu_chat_send,
+            osu_api::osu_chat_new,
             osu_api::osu_beatmap_lookup,
             osu_api::osu_chat_set_cookie,
             osu_api::osu_chat_logout,

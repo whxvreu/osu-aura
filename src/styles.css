@@ -5526,6 +5526,17 @@ input {
   box-shadow: none;
 }
 
+.uprof__actions .imaps__ghost.is-accent {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: #fff;
+}
+
+.uprof__actions .imaps__ghost.is-accent:hover {
+  background: color-mix(in srgb, var(--accent) 42%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 68%, transparent);
+}
+
 .ichat__cannot {
   flex: none;
   padding: 9px 14px;

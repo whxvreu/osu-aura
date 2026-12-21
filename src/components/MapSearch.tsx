@@ -5,7 +5,7 @@ import { dict, useLang } from "../i18n";
 import { Dropdown, type DropdownOption } from "./Dropdown";
 import { MapPage } from "./MapPage";
 import { UserProfile } from "./UserProfile";
-import { OsuChat } from "./OsuChat";
+import { OsuChat, type ChatTarget } from "./OsuChat";
 import type {
   DownloadUpdate,
   OAuthStatus,
@@ -517,6 +517,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
 
   const [tab, setTab] = useState<Tab>("maps");
   const [chatOpen, setChatOpen] = useState(false);
+  const [chatTarget, setChatTarget] = useState<ChatTarget | null>(null);
 
   // ---- beatmap search ----
   const [query, setQuery] = useState("");
@@ -1727,6 +1728,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
               title={T.chatTitle}
               onClick={() => {
                 setMapView(null);
+                setChatTarget(null);
                 setChatOpen((v) => !v);
               }}
             >
@@ -1771,6 +1773,8 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
           {chatOpen ? (
             <OsuChat
               myId={oauth?.userId ?? null}
+              chatTarget={chatTarget}
+              onTargetHandled={() => setChatTarget(null)}
               onOpenUser={(user) => {
                 setMapView(null);
                 setChatOpen(false);
@@ -1803,6 +1807,17 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                   setUsersView({ kind: "search" });
                   if (fromChat) setChatOpen(true);
                 }}
+                isOwn={
+                  (oauth?.userId != null && profileData?.profile.id === oauth.userId) ||
+                  (!!oauth?.username &&
+                    !!profileData &&
+                    profileData.profile.username.toLowerCase() === oauth.username.toLowerCase())
+                }
+                onWriteMessage={(u) => {
+                  setMapView(null);
+                  setChatTarget({ id: u.id, username: u.username, nonce: Date.now() });
+                  setChatOpen(true);
+                }}
                 onOpenUrl={openExternal}
                 onOpenScore={(s) => {
                   if (s.beatmapsetId != null) {
@@ -1831,6 +1846,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                   setMapView({ setId: s.beatmapsetId, beatmapId: s.beatmapId });
                 }
               }}
+              isOwn
             />
           )}
             </>

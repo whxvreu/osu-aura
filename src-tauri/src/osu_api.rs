@@ -1381,6 +1381,7 @@ fn normalize_web_channel(v: &serde_json::Value) -> serde_json::Value {
             .and_then(|a| a.get("can_message"))
             .and_then(|x| x.as_bool())
             .unwrap_or(false),
+        "users": v.get("users").cloned().unwrap_or(serde_json::Value::Array(Vec::new())),
     })
 }
 
@@ -1573,6 +1574,83 @@ pub async fn osu_chat_send(
     })
     .await
     .map_err(|e| format!("chat send task: {e}"))?
+}
+
+/// Starts (or reopens) a PM conversation with a player and sends the first
+/// message through the website chat.
+#[tauri::command]
+pub async fn osu_chat_new(
+    state: tauri::State<'_, AppState>,
+    target_id: u64,
+    message: String,
+) -> Result<serde_json::Value, String> {
+    let cookie = chat_cookie_for(&state).ok_or_else(|| "CHAT_LOGIN".to_string())?;
+    let text = message.trim().to_string();
+    if text.is_empty() {
+        return Err("Пустое сообщение".into());
+    }
+    let (content, action) = if let Some(rest) = text.strip_prefix("/me ") {
+        (rest.trim().to_string(), true)
+    } else {
+        (text, false)
+    };
+    if content.is_empty() {
+        return Err("Пустое сообщение".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let uuid = format!(
+            "aura-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        let form = format!(
+            "target_id={}&message={}&is_action={}&uuid={}",
+            target_id,
+            url_encode(&content),
+            if action { "true" } else { "false" },
+            url_encode(&uuid)
+        );
+        let (status, body) = web_chat_post(&cookie, "/community/chat/new", &form, true)?;
+        if status == 401 || status == 403 || status == 419 {
+            return Err("CHAT_LOGIN".into());
+        }
+        if is_cloudflare_page(&body) {
+            return Err(
+                "osu! чат: Cloudflare не пропустил запрос. Попробуй позже или смени сеть/VPN.".into(),
+            );
+        }
+        let parsed: serde_json::Value =
+            serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+        if status >= 400 {
+            let msg = parsed
+                .get("error")
+                .or_else(|| parsed.get("message"))
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| format!("HTTP {status}"));
+            if msg.to_ascii_lowercase().contains("auth") {
+                return Err("CHAT_LOGIN".into());
+            }
+            return Err(format!("osu! чат: {msg}"));
+        }
+        let channel_id = parsed
+            .get("channel")
+            .and_then(|c| c.get("channel_id"))
+            .and_then(|x| x.as_i64())
+            .or_else(|| parsed.get("new_channel_id").and_then(|x| x.as_i64()))
+            .unwrap_or(0);
+        let msg_val = parsed.get("message").cloned().unwrap_or(serde_json::Value::Null);
+        let wrapped = serde_json::json!({ "messages": [msg_val], "users": [] });
+        let normalized = normalize_web_messages(&wrapped)
+            .into_iter()
+            .next()
+            .unwrap_or(serde_json::Value::Null);
+        Ok(serde_json::json!({ "channelId": channel_id, "message": normalized }))
+    })
+    .await
+    .map_err(|e| format!("chat new task: {e}"))?
 }
 
 /// Resolves a beatmap id (from `/b/{id}` links) to its beatmapset id.

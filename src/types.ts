@@ -326,6 +326,7 @@ export interface ChatChannel {
   lastReadId: number;
   unread: boolean;
   canMessage: boolean;
+  users?: number[];
 }
 
 export interface ChatMessage {

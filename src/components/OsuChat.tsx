@@ -30,6 +30,8 @@ const RU = {
   cannotMessage: "В этот чат нельзя писать сообщения",
   openProfile: "Открыть профиль",
   sendErr: "Не удалось отправить",
+  newMessage: "Новое сообщение",
+  newMessageHint: "Напиши первое сообщение — диалог откроется после отправки",
 };
 
 const EN = {
@@ -59,6 +61,8 @@ const EN = {
   cannotMessage: "You cannot post messages in this chat",
   openProfile: "Open profile",
   sendErr: "Could not send",
+  newMessage: "New message",
+  newMessageHint: "Write the first message — the conversation opens once it is sent",
 };
 
 function fmtTime(iso: string): string {
@@ -114,14 +118,20 @@ function splitLinks(text: string): TextPart[] {
   return out.filter((p) => p.text.length > 0);
 }
 
+export type ChatTarget = { id: number; username: string; nonce: number };
+
 export function OsuChat({
   myId,
   onOpenUser,
   onOpenLink,
+  chatTarget,
+  onTargetHandled,
 }: {
   myId: number | null;
   onOpenUser?: (username: string) => void;
   onOpenLink?: (url: string) => void;
+  chatTarget?: ChatTarget | null;
+  onTargetHandled?: () => void;
 }) {
   const lang = useLang();
   const T = dict(lang, RU, EN);
@@ -141,6 +151,7 @@ export function OsuChat({
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [newTarget, setNewTarget] = useState<{ id: number; username: string } | null>(null);
 
   const chSeq = useRef(0);
   const msgSeq = useRef(0);
@@ -229,6 +240,23 @@ export function OsuChat({
     return () => window.clearInterval(id);
   }, [loginNeeded, active, reloadChannels, reloadMessages]);
 
+  // Opened from a profile's "Message" button: jump to the existing PM with the
+  // player or start a new conversation.
+  useEffect(() => {
+    if (!chatTarget || chLoading) return;
+    const found = channels.find(
+      (c) => c.type === "PM" && Array.isArray(c.users) && c.users.includes(chatTarget.id),
+    );
+    if (found) {
+      setNewTarget(null);
+      setActive(found.channelId);
+    } else {
+      setNewTarget({ id: chatTarget.id, username: chatTarget.username });
+      setActive(null);
+    }
+    onTargetHandled?.();
+  }, [chatTarget, chLoading, channels, onTargetHandled]);
+
   // Keep the newest message in view.
   useEffect(() => {
     const el = listRef.current;
@@ -267,11 +295,24 @@ export function OsuChat({
 
   const sendMessage = useCallback(async () => {
     const text = draft.trim();
-    if (!text || active == null || sending) return;
+    if (!text || sending) return;
+    if (active == null && !newTarget) return;
     setSending(true);
     setSendError(null);
     try {
-      const m = await api.osuChatSend(active, text);
+      if (newTarget) {
+        const res = await api.osuChatNew(newTarget.id, text);
+        setDraft("");
+        setNewTarget(null);
+        if (res.channelId > 0) {
+          setActive(res.channelId);
+        } else if (res.message) {
+          setMessages((prev) => [...prev, res.message]);
+        }
+        await reloadChannels(true);
+        return;
+      }
+      const m = await api.osuChatSend(active!, text);
       setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
       setDraft("");
       setChannels((prev) =>
@@ -296,7 +337,7 @@ export function OsuChat({
     } finally {
       setSending(false);
     }
-  }, [draft, active, sending, T]);
+  }, [draft, active, sending, newTarget, reloadChannels, T]);
 
   const activeChannel = channels.find((c) => c.channelId === active) ?? null;
 
@@ -378,6 +419,55 @@ export function OsuChat({
     );
   }
 
+  const canWrite = newTarget != null || (activeChannel?.canMessage ?? false);
+  const composer = (
+    <>
+      {sendError && <div className="ichat__senderr">{sendError}</div>}
+      {canWrite ? (
+        <form
+          className="ichat__composer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void sendMessage();
+          }}
+        >
+          <textarea
+            className="ichat__input"
+            value={draft}
+            rows={1}
+            maxLength={450}
+            spellCheck={false}
+            placeholder={T.sendPh}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              if (sendError) setSendError(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void sendMessage();
+              }
+            }}
+          />
+          <button
+            type="submit"
+            className="ichat__send"
+            disabled={sending || !draft.trim()}
+            title={T.sendTitle}
+            aria-label={T.sendTitle}
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M21.5 2.5 11 13" />
+              <path d="M21.5 2.5 15 21l-4-8-8-4 18.5-6.5Z" />
+            </svg>
+          </button>
+        </form>
+      ) : activeChannel ? (
+        <div className="ichat__cannot">{T.cannotMessage}</div>
+      ) : null}
+    </>
+  );
+
   return (
     <div className="ichat">
       <div className="ichat__side">
@@ -404,7 +494,11 @@ export function OsuChat({
               key={c.channelId}
               type="button"
               className={`ichat__chan ${c.channelId === active ? "is-active" : ""}`}
-              onClick={() => setActive(c.channelId)}
+              onClick={() => {
+                setNewTarget(null);
+                setSendError(null);
+                setActive(c.channelId);
+              }}
             >
               <span className="ichat__ava">
                 {c.icon ? (
@@ -425,7 +519,23 @@ export function OsuChat({
         </div>
       </div>
       <div className="ichat__main">
-        {activeChannel ? (
+        {newTarget ? (
+          <>
+            <div className="ichat__head">
+              <span className="ichat__ava ichat__ava--sm">
+                <span className="ichat__ava-fallback">{initial(newTarget.username)}</span>
+              </span>
+              <span className="ichat__head-text">
+                <span className="ichat__head-name">{newTarget.username}</span>
+                <span className="ichat__head-sub">{T.newMessage}</span>
+              </span>
+            </div>
+            <div className="ichat__messages">
+              <div className="ichat__empty">{T.newMessageHint}</div>
+            </div>
+            {composer}
+          </>
+        ) : activeChannel ? (
           <>
             <div className="ichat__head">
               {activeChannel.type === "PM" && onOpenUser ? (
@@ -565,49 +675,7 @@ export function OsuChat({
                 </div>
               ))}
             </div>
-            {sendError && <div className="ichat__senderr">{sendError}</div>}
-            {activeChannel.canMessage ? (
-              <form
-                className="ichat__composer"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void sendMessage();
-                }}
-              >
-                <textarea
-                  className="ichat__input"
-                  value={draft}
-                  rows={1}
-                  maxLength={450}
-                  spellCheck={false}
-                  placeholder={T.sendPh}
-                  onChange={(e) => {
-                    setDraft(e.target.value);
-                    if (sendError) setSendError(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      void sendMessage();
-                    }
-                  }}
-                />
-                <button
-                  type="submit"
-                  className="ichat__send"
-                  disabled={sending || !draft.trim()}
-                  title={T.sendTitle}
-                  aria-label={T.sendTitle}
-                >
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M21.5 2.5 11 13" />
-                    <path d="M21.5 2.5 15 21l-4-8-8-4 18.5-6.5Z" />
-                  </svg>
-                </button>
-              </form>
-            ) : (
-              <div className="ichat__cannot">{T.cannotMessage}</div>
-            )}
+            {composer}
           </>
         ) : (
           <div className="ichat__empty">{T.pick}</div>
