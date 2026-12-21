@@ -283,21 +283,9 @@ fn build_activity(snap: &Snapshot) -> Option<Built> {
         )
     };
 
-    // Mini icon: cover art of the current beatmap (shown in the member list
-    // and as the small badge on top of the large activity image).
-    let small: Option<(String, String)> = map.and_then(|m| {
-        if m.set_id > 0 {
-            Some((
-                format!(
-                    "https://assets.ppy.sh/beatmaps/{}/covers/cover.jpg",
-                    m.set_id
-                ),
-                truncate(&format!("{} — {} [{}]", m.artist, m.title, m.version), 128),
-            ))
-        } else {
-            None
-        }
-    });
+    // Mini icon: the same Aura logo (shown in the member list and as the
+    // small badge on top of the large activity image).
+    let small: Option<(String, String)> = Some((LOGO_URL.to_string(), "osu! Aura".to_string()));
 
     let key = format!(
         "{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}",

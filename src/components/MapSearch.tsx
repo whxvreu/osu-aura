@@ -127,6 +127,8 @@ const RU = {
   myProfileTab: "Мой профиль",
   profileWord: "профиль",
   logout: "Выйти",
+  chatBtn: "Чат",
+  chatTitle: "Открыть мои сообщения в чате osu! на сайте",
   tabSearch: "Поиск",
   tabPerf: "Performance",
   tabScore: "Score",
@@ -232,6 +234,8 @@ const EN: typeof RU = {
   myProfileTab: "My profile",
   profileWord: "profile",
   logout: "Log out",
+  chatBtn: "Chat",
+  chatTitle: "Open my messages in osu! chat on the website",
   tabSearch: "Search",
   tabPerf: "Performance",
   tabScore: "Score",
@@ -1661,6 +1665,24 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                 {T.myProfileTab}
               </button>
             </div>
+            <button
+              type="button"
+              className="imaps__chat"
+              title={T.chatTitle}
+              onClick={() => openExternal("https://osu.ppy.sh/community/chat")}
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                <path
+                  d="M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-8.2L7 21v-3.5H4A1.5 1.5 0 0 1 2.5 16V7A1.5 1.5 0 0 1 4 5.5Z"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinejoin="round"
+                />
+                <path d="M7.2 10.4h9.6M7.2 13.6h6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+              </svg>
+              <span>{T.chatBtn}</span>
+            </button>
             <button
               type="button"
               className="imaps__user imaps__user--btn"
