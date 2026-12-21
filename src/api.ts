@@ -6,6 +6,9 @@ import type {
   IslandHoldEvent,
   MapMedia,
   OAuthStatus,
+  OsuBeatmapScores,
+  OsuBeatmapsetDetail,
+  OsuRankingResult,
   OsuSearchResult,
   OsuUserProfileData,
   OsuUserSearchResult,
@@ -161,6 +164,32 @@ export async function osuUserProfile(user: string): Promise<OsuUserProfileData> 
   return invoke<OsuUserProfileData>("osu_user_profile", { user });
 }
 
+export async function osuRankings(
+  rankingType: string,
+  country: string,
+  page: number,
+): Promise<OsuRankingResult> {
+  if (!IS_TAURI) return mock.rankings(rankingType, country, page);
+  return invoke<OsuRankingResult>("osu_rankings", { rankingType, country, page });
+}
+
+export async function osuBeatmapset(setId: number): Promise<OsuBeatmapsetDetail> {
+  if (!IS_TAURI) return mock.beatmapset(setId);
+  return invoke<OsuBeatmapsetDetail>("osu_beatmapset", { setId });
+}
+
+export async function osuBeatmapScores(
+  beatmapId: number,
+  leaderboardType: string,
+): Promise<OsuBeatmapScores> {
+  if (!IS_TAURI) return mock.beatmapScores(beatmapId, leaderboardType);
+  return invoke<OsuBeatmapScores>("osu_beatmap_scores", {
+    beatmapId,
+    leaderboardType,
+    mods: "",
+  });
+}
+
 export async function osuDownload(setId: number): Promise<void> {
   if (!IS_TAURI) return;
   await invoke("osu_download", { setId });
@@ -251,6 +280,9 @@ export const api = {
   osuSearch,
   osuUserSearch,
   osuUserProfile,
+  osuRankings,
+  osuBeatmapset,
+  osuBeatmapScores,
   osuDownload,
   onOauthChanged,
   onOauthError,

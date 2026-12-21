@@ -235,6 +235,73 @@ export interface OsuUserProfileData {
   scoresError?: string | null;
 }
 
+export interface OsuRankingResult {
+  users: OsuUser[];
+  nextPage: number | null;
+  page: number;
+}
+
+export interface OsuBeatmapDiff {
+  id: number;
+  version: string;
+  difficultyRating: number;
+  mode: string;
+  ar?: number | null;
+  cs?: number | null;
+  hp?: number | null;
+  od?: number | null;
+  totalLength?: number | null;
+  hitLength?: number | null;
+  bpm?: number | null;
+  maxCombo?: number | null;
+  playcount?: number | null;
+  circles?: number | null;
+  sliders?: number | null;
+  spinners?: number | null;
+}
+
+export interface OsuBeatmapsetDetail {
+  id: number;
+  artist: string;
+  title: string;
+  creator: string;
+  status: string;
+  bpm?: number | null;
+  favouriteCount?: number | null;
+  playCount?: number | null;
+  rankedDate?: string | null;
+  tags?: string | null;
+  description?: string | null;
+  covers?: { list?: string; card?: string; cover?: string; slimcover?: string; card_2x?: string };
+  video?: boolean;
+  storyboard?: boolean;
+  beatmaps: OsuBeatmapDiff[];
+}
+
+export interface OsuBeatmapScoreUser {
+  id: number | null;
+  username: string | null;
+  avatarUrl: string | null;
+  countryCode: string | null;
+}
+
+export interface OsuBeatmapScore {
+  position: number;
+  rank: string | null;
+  pp: number | null;
+  score: number | null;
+  accuracy: number | null;
+  combo: number | null;
+  mods: string;
+  createdAt: string | null;
+  user: OsuBeatmapScoreUser;
+}
+
+export interface OsuBeatmapScores {
+  total: number | null;
+  scores: OsuBeatmapScore[];
+}
+
 export const DEFAULT_PALETTE: Palette = {
   accent: "#0A84FF",
   accent2: "#5E5CE6",

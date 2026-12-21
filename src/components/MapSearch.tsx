@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { api, IS_TAURI } from "../api";
 import { fmtInt } from "../format";
 import { Dropdown, type DropdownOption } from "./Dropdown";
+import { MapPage } from "./MapPage";
 import { UserProfile } from "./UserProfile";
 import type {
   DownloadUpdate,
@@ -61,6 +62,70 @@ const LANGUAGES: DropdownOption[] = [
   { value: "13", label: "Instrumental" },
   { value: "14", label: "Other" },
 ];
+
+const COUNTRIES: DropdownOption[] = [
+  { value: "", label: "Весь мир" },
+  { value: "RU", label: "🇷🇺 Россия" },
+  { value: "UA", label: "🇺🇦 Украина" },
+  { value: "KZ", label: "🇰🇿 Казахстан" },
+  { value: "BY", label: "🇧🇾 Беларусь" },
+  { value: "US", label: "🇺🇸 США" },
+  { value: "GB", label: "🇬🇧 Великобритания" },
+  { value: "CA", label: "🇨🇦 Канада" },
+  { value: "AU", label: "🇦🇺 Австралия" },
+  { value: "KR", label: "🇰🇷 Корея" },
+  { value: "JP", label: "🇯🇵 Япония" },
+  { value: "CN", label: "🇨🇳 Китай" },
+  { value: "TW", label: "🇹🇼 Тайвань" },
+  { value: "HK", label: "🇭🇰 Гонконг" },
+  { value: "SG", label: "🇸🇬 Сингапур" },
+  { value: "MY", label: "🇲🇾 Малайзия" },
+  { value: "ID", label: "🇮🇩 Индонезия" },
+  { value: "PH", label: "🇵🇭 Филиппины" },
+  { value: "TH", label: "🇹🇭 Таиланд" },
+  { value: "VN", label: "🇻🇳 Вьетнам" },
+  { value: "IN", label: "🇮🇳 Индия" },
+  { value: "PL", label: "🇵🇱 Польша" },
+  { value: "DE", label: "🇩🇪 Германия" },
+  { value: "FR", label: "🇫🇷 Франция" },
+  { value: "IT", label: "🇮🇹 Италия" },
+  { value: "ES", label: "🇪🇸 Испания" },
+  { value: "PT", label: "🇵🇹 Португалия" },
+  { value: "NL", label: "🇳🇱 Нидерланды" },
+  { value: "BE", label: "🇧🇪 Бельгия" },
+  { value: "SE", label: "🇸🇪 Швеция" },
+  { value: "NO", label: "🇳🇴 Норвегия" },
+  { value: "FI", label: "🇫🇮 Финляндия" },
+  { value: "DK", label: "🇩🇰 Дания" },
+  { value: "CZ", label: "🇨🇿 Чехия" },
+  { value: "SK", label: "🇸🇰 Словакия" },
+  { value: "RO", label: "🇷🇴 Румыния" },
+  { value: "HU", label: "🇭🇺 Венгрия" },
+  { value: "BG", label: "🇧🇬 Болгария" },
+  { value: "RS", label: "🇷🇸 Сербия" },
+  { value: "HR", label: "🇭🇷 Хорватия" },
+  { value: "LT", label: "🇱🇹 Литва" },
+  { value: "LV", label: "🇱🇻 Латвия" },
+  { value: "EE", label: "🇪🇪 Эстония" },
+  { value: "TR", label: "🇹🇷 Турция" },
+  { value: "IL", label: "🇮🇱 Израиль" },
+  { value: "BR", label: "🇧🇷 Бразилия" },
+  { value: "AR", label: "🇦🇷 Аргентина" },
+  { value: "CL", label: "🇨🇱 Чили" },
+  { value: "MX", label: "🇲🇽 Мексика" },
+  { value: "NZ", label: "🇳🇿 Новая Зеландия" },
+  { value: "ZA", label: "🇿🇦 ЮАР" },
+];
+
+function fmtCompact(n: number): string {
+  if (!Number.isFinite(n)) return "—";
+  const abs = Math.abs(n);
+  if (abs >= 1e12) return `${(n / 1e12).toFixed(2)}T`;
+  if (abs >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
+  if (abs >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (abs >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+  return fmtInt(n);
+}
 
 const STATUS_LABEL: Record<string, string> = {
   ranked: "Ranked",
@@ -262,6 +327,20 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
   const [profileNonce, setProfileNonce] = useState(0);
   const profileCache = useRef<Record<string, OsuUserProfileData>>({});
 
+  // ---- rankings (players tab: Performance / Score leaderboards) ----
+  const [usersPane, setUsersPane] = useState<"search" | "performance" | "score">("search");
+  const [rankCountry, setRankCountry] = useState("");
+  const [rankUsers, setRankUsers] = useState<OsuUser[]>([]);
+  const [rankNext, setRankNext] = useState<number | null>(null);
+  const [rankLoading, setRankLoading] = useState(false);
+  const [rankLoadingMore, setRankLoadingMore] = useState(false);
+  const [rankError, setRankError] = useState<string | null>(null);
+  const [rankReload, setRankReload] = useState(0);
+  const rankSeq = useRef(0);
+
+  // ---- beatmap page (opened from map cards, profile scores, map leaderboard) ----
+  const [mapView, setMapView] = useState<{ setId: number; beatmapId?: number | null } | null>(null);
+
   const loggedIn = oauth?.loggedIn ?? false;
   const hasCreds = oauth?.hasCredentials ?? false;
 
@@ -385,7 +464,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
 
   // User search (only while the users tab shows the search view).
   useEffect(() => {
-    if (!loggedIn || tab !== "users" || usersView.kind !== "search") return;
+    if (!loggedIn || tab !== "users" || usersView.kind !== "search" || usersPane !== "search") return;
     if (!userDebounced) {
       userSeq.current++;
       setUsers([]);
@@ -415,7 +494,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
         });
     }, 20);
     return () => window.clearTimeout(t);
-  }, [userDebounced, tab, usersView, loggedIn]);
+  }, [userDebounced, tab, usersView, usersPane, loggedIn]);
 
   // Load the active profile (own or another player's), caching per key.
   useEffect(() => {
@@ -450,6 +529,43 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
       alive = false;
     };
   }, [activeProfileKey, loggedIn, profileNonce]);
+
+  // Leadersboards for the Players tab (Performance / Score, optional country filter).
+  const runRanking = useCallback(
+    async (type: "performance" | "score", country: string, page: number, append: boolean) => {
+      const my = ++rankSeq.current;
+      if (append) {
+        setRankLoadingMore(true);
+      } else {
+        setRankLoading(true);
+        setRankError(null);
+        setRankNext(null);
+      }
+      try {
+        const res = await api.osuRankings(type, country, page);
+        if (my !== rankSeq.current) return;
+        const list = res.users ?? [];
+        setRankUsers((prev) => (append ? [...prev, ...list] : list));
+        setRankNext(res.nextPage ?? null);
+      } catch (e) {
+        if (my !== rankSeq.current) return;
+        setRankError(humanizeError(String(e)));
+        if (!append) setRankUsers([]);
+      } finally {
+        if (my === rankSeq.current) {
+          setRankLoading(false);
+          setRankLoadingMore(false);
+        }
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!loggedIn || tab !== "users" || usersView.kind !== "search" || usersPane === "search") return;
+    const t = window.setTimeout(() => void runRanking(usersPane, rankCountry, 1, false), 30);
+    return () => window.clearTimeout(t);
+  }, [loggedIn, tab, usersView, usersPane, rankCountry, rankReload, runRanking]);
 
   const saveCreds = async () => {
     const cid = clientId.trim();
@@ -497,23 +613,25 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
     setCursor(null);
     setError(null);
     setTab("maps");
+    setMapView(null);
+    setUsersPane("search");
     setUsersView({ kind: "search" });
     profileCache.current = {};
     seq.current++;
   };
 
-  const download = async (set: OsuBeatmapset) => {
+  const download = async (setId: number) => {
     setDownloads((prev) => ({
       ...prev,
-      [set.id]: { setId: set.id, phase: "downloading", received: 0, total: 0, error: null },
+      [setId]: { setId, phase: "downloading", received: 0, total: 0, error: null },
     }));
     try {
-      await api.osuDownload(set.id);
+      await api.osuDownload(setId);
     } catch (e) {
       setDownloads((prev) => ({
         ...prev,
-        [set.id]: {
-          setId: set.id,
+        [setId]: {
+          setId,
           phase: "error",
           received: 0,
           total: 0,
@@ -526,6 +644,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
   const openUser = (user: string) => {
     const u = user.trim();
     if (!u) return;
+    setMapView(null);
     setTab("users");
     setUsersView({ kind: "profile", user: u });
   };
@@ -853,14 +972,32 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                 const year = set.ranked_date ? new Date(set.ranked_date).getFullYear() : null;
                 return (
                   <div key={set.id} className="mset">
-                    <div className="mset__cover">
+                    <div
+                      className="mset__cover"
+                      role="button"
+                      tabIndex={0}
+                      title="Открыть страницу карты и лидерборд"
+                      onClick={() => setMapView({ setId: set.id })}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") setMapView({ setId: set.id });
+                      }}
+                    >
                       {cover ? (
                         <img src={cover} alt="" loading="lazy" draggable={false} />
                       ) : (
                         <span className="mset__cover-fallback">♪</span>
                       )}
                     </div>
-                    <div className="mset__main">
+                    <div
+                      className="mset__main"
+                      role="button"
+                      tabIndex={0}
+                      title="Открыть страницу карты и лидерборд"
+                      onClick={() => setMapView({ setId: set.id })}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") setMapView({ setId: set.id });
+                      }}
+                    >
                       <div className="mset__title" title={`${set.artist} — ${set.title}`}>
                         <span className="mset__artist">{set.artist}</span> — {set.title}
                       </div>
@@ -915,7 +1052,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                         type="button"
                         className={`mset__dl ${dl ? `is-${dl.phase}` : ""}`}
                         disabled={dl?.phase === "downloading" || dl?.phase === "importing"}
-                        onClick={() => void download(set)}
+                        onClick={() => void download(set.id)}
                         title={
                           dl?.phase === "error"
                             ? dl.error ?? "Ошибка загрузки"
@@ -1082,92 +1219,308 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
       </>
     );
 
-    body = (
+    const rankingBody = (
       <>
-        <div className="imaps__top">
-          <div className="imaps__tabs" role="tablist" aria-label="Разделы">
+        <div className="imaps__subbar">
+          <div className="imaps__subtabs" role="tablist" aria-label="Игроки">
             <button
               type="button"
               role="tab"
-              aria-selected={tab === "maps"}
-              className={`imaps__tab ${tab === "maps" ? "is-active" : ""}`}
-              onClick={() => setTab("maps")}
+              aria-selected={usersPane === "search"}
+              className={`imaps__subtab ${usersPane === "search" ? "is-active" : ""}`}
+              onClick={() => {
+                setUsersPane("search");
+                setUsersView({ kind: "search" });
+              }}
             >
-              Карты
+              Поиск
             </button>
             <button
               type="button"
               role="tab"
-              aria-selected={tab === "users"}
-              className={`imaps__tab ${tab === "users" ? "is-active" : ""}`}
-              onClick={() => setTab("users")}
+              aria-selected={usersPane === "performance"}
+              className={`imaps__subtab ${usersPane === "performance" ? "is-active" : ""}`}
+              onClick={() => {
+                setUsersPane("performance");
+                setUsersView({ kind: "search" });
+              }}
             >
-              Игроки
+              Performance
             </button>
             <button
               type="button"
               role="tab"
-              aria-selected={tab === "profile"}
-              className={`imaps__tab ${tab === "profile" ? "is-active" : ""}`}
-              onClick={() => setTab("profile")}
+              aria-selected={usersPane === "score"}
+              className={`imaps__subtab ${usersPane === "score" ? "is-active" : ""}`}
+              onClick={() => {
+                setUsersPane("score");
+                setUsersView({ kind: "search" });
+              }}
             >
-              Мой профиль
+              Score
             </button>
           </div>
-          <button
-            type="button"
-            className="imaps__user imaps__user--btn"
-            title="Открыть мой профиль"
-            onClick={() => setTab("profile")}
-          >
-            <span className="imaps__user-dot" />
-            <span className="imaps__user-name">{oauth.username ?? "osu!"}</span>
-            <span className="imaps__user-open">профиль</span>
-          </button>
-          <button type="button" className="imaps__logout" onClick={() => void logout()}>
-            Выйти
-          </button>
+          {usersPane === "search" ? (
+            <span className="imaps__subbar-label">Ник или ID игрока</span>
+          ) : (
+            <>
+              <span className="imaps__subbar-label">
+                {usersPane === "performance" ? "Рейтинг по PP" : "Рейтинг по очкам"}
+              </span>
+              <Dropdown
+                className="idd--country"
+                value={rankCountry}
+                options={COUNTRIES}
+                onChange={setRankCountry}
+                ariaLabel="Страна"
+                align="right"
+              />
+            </>
+          )}
         </div>
 
-        {tab === "maps" && mapsBody}
-        {tab === "users" &&
-          (usersView.kind === "profile" ? (
-            <UserProfile
-              data={profileKey === usersView.user ? profileData : null}
-              loading={
-                (profileLoading || profileKey !== usersView.user) &&
-                !(profileKey === usersView.user && profileData)
-              }
-              error={profileKey === usersView.user ? profileError : null}
-              onRetry={() => {
-                if (usersView.kind === "profile") {
-                  delete profileCache.current[usersView.user];
-                }
-                setProfileNonce((n) => n + 1);
-              }}
-              onBack={() => setUsersView({ kind: "search" })}
-              onOpenUrl={openExternal}
-            />
-          ) : (
-            usersSearchBody
-          ))}
-        {tab === "profile" && (
-          <UserProfile
-            data={profileKey === (ownKey || "me") ? profileData : null}
-            loading={
-              (profileLoading || profileKey !== (ownKey || "me")) &&
-              !(profileKey === (ownKey || "me") && profileData)
-            }
-            error={profileKey === (ownKey || "me") ? profileError : null}
-            onRetry={() => {
-              delete profileCache.current[ownKey || "me"];
-              setProfileNonce((n) => n + 1);
-            }}
-            onOpenUrl={openExternal}
-          />
+        {usersPane === "search" ? (
+          usersSearchBody
+        ) : (
+          <div className="imaps__list">
+            {rankLoading ? (
+              <div className="imaps__state">
+                <OsuIcon name="spinner" size={26} />
+                <div className="imaps__state-sub">Загружаем лидерборд…</div>
+              </div>
+            ) : rankError ? (
+              <div className="imaps__state">
+                <div className="imaps__state-title">Не удалось загрузить лидерборд</div>
+                <div className="imaps__state-sub">{rankError}</div>
+                <button
+                  type="button"
+                  className="imaps__primary"
+                  onClick={() => setRankReload((n) => n + 1)}
+                >
+                  Повторить
+                </button>
+              </div>
+            ) : rankUsers.length === 0 ? (
+              <div className="imaps__state">
+                <div className="imaps__state-title">Лидерборд пуст</div>
+                <div className="imaps__state-sub">Попробуй выбрать другую страну или тип рейтинга.</div>
+              </div>
+            ) : (
+              <>
+                {rankUsers.map((u, i) => {
+                  const pos = rankCountry ? u.countryRank ?? i + 1 : u.globalRank ?? i + 1;
+                  return (
+                    <button
+                      type="button"
+                      key={`${u.id}-${i}`}
+                      className="urow"
+                      onClick={() => openUser(String(u.id))}
+                    >
+                      <span className={`urow__pos ${pos <= 3 ? "is-top" : ""}`}>#{pos}</span>
+                      <div className="urow__avatar">
+                        {u.avatarUrl ? (
+                          <img src={u.avatarUrl} alt="" loading="lazy" draggable={false} />
+                        ) : (
+                          <span>{u.username.slice(0, 1).toUpperCase()}</span>
+                        )}
+                      </div>
+                      <div className="urow__main">
+                        <div className="urow__name">
+                          <span className="urow__flag">{flag(u.countryCode)}</span>
+                          {u.username}
+                          {u.isSupporter && <i className="urow__sup">supporter</i>}
+                          {!u.isActive && <i className="urow__off">не в сети</i>}
+                        </div>
+                        <div className="urow__meta">
+                          {u.countryCode && <span>{u.countryCode}</span>}
+                          {u.globalRank != null && <span>#{fmtInt(u.globalRank)} global</span>}
+                          {u.countryRank != null && (
+                            <span>
+                              #{fmtInt(u.countryRank)} {u.countryCode ?? "страна"}
+                            </span>
+                          )}
+                          {u.accuracy != null && Number.isFinite(u.accuracy) && (
+                            <span>{u.accuracy.toFixed(2)}% acc</span>
+                          )}
+                          {u.playCount != null && <span>{fmtInt(u.playCount)} игр</span>}
+                        </div>
+                      </div>
+                      <div className="urow__side">
+                        {usersPane === "score" ? (
+                          <>
+                            <span className="urow__pp urow__pp--score">
+                              {u.rankedScore != null ? fmtCompact(u.rankedScore) : "—"}
+                            </span>
+                            {u.pp != null && Number.isFinite(u.pp) && (
+                              <span className="urow__score-sub">{u.pp.toFixed(0)} pp</span>
+                            )}
+                          </>
+                        ) : (
+                          <span className="urow__pp">
+                            {u.pp != null && Number.isFinite(u.pp) ? u.pp.toFixed(0) : "—"}
+                            <i>pp</i>
+                          </span>
+                        )}
+                        <span className="urow__go">Профиль →</span>
+                      </div>
+                    </button>
+                  );
+                })}
+                {rankNext != null ? (
+                  <button
+                    type="button"
+                    className="imaps__more"
+                    disabled={rankLoadingMore}
+                    onClick={() => void runRanking(usersPane, rankCountry, rankNext, true)}
+                  >
+                    {rankLoadingMore ? "Загружаем…" : "Показать ещё"}
+                  </button>
+                ) : (
+                  <div className="imaps__end">Конец лидерборда</div>
+                )}
+              </>
+            )}
+          </div>
         )}
       </>
     );
+
+    if (mapView) {
+      body = (
+        <>
+          <div className="imaps__top">
+            <button type="button" className="imaps__backbtn" onClick={() => setMapView(null)}>
+              <OsuIcon name="back" size={14} /> Назад
+            </button>
+            <div className="imaps__crumb">Страница карты · описание и лидерборд</div>
+          </div>
+          <MapPage
+            key={`${mapView.setId}-${mapView.beatmapId ?? 0}`}
+            setId={mapView.setId}
+            initialBeatmapId={mapView.beatmapId ?? null}
+            onBack={() => setMapView(null)}
+            onOpenUrl={openExternal}
+            onOpenUser={(user) => {
+              setMapView(null);
+              setTab("users");
+              setUsersPane("search");
+              setUsersView({ kind: "profile", user });
+            }}
+            download={downloads[mapView.setId] ?? null}
+            onDownload={(id) => void download(id)}
+          />
+        </>
+      );
+    } else {
+      body = (
+        <>
+          <div className="imaps__top">
+            <div className="imaps__tabs" role="tablist" aria-label="Разделы">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "maps"}
+                className={`imaps__tab ${tab === "maps" ? "is-active" : ""}`}
+                onClick={() => {
+                  setTab("maps");
+                  setMapView(null);
+                }}
+              >
+                Карты
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "users"}
+                className={`imaps__tab ${tab === "users" ? "is-active" : ""}`}
+                onClick={() => {
+                  setTab("users");
+                  setMapView(null);
+                }}
+              >
+                Игроки
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "profile"}
+                className={`imaps__tab ${tab === "profile" ? "is-active" : ""}`}
+                onClick={() => {
+                  setTab("profile");
+                  setMapView(null);
+                }}
+              >
+                Мой профиль
+              </button>
+            </div>
+            <button
+              type="button"
+              className="imaps__user imaps__user--btn"
+              title="Открыть мой профиль"
+              onClick={() => {
+                setTab("profile");
+                setMapView(null);
+              }}
+            >
+              <span className="imaps__user-dot" />
+              <span className="imaps__user-name">{oauth.username ?? "osu!"}</span>
+              <span className="imaps__user-open">профиль</span>
+            </button>
+            <button type="button" className="imaps__logout" onClick={() => void logout()}>
+              Выйти
+            </button>
+          </div>
+
+          {tab === "maps" && mapsBody}
+          {tab === "users" &&
+            (usersView.kind === "profile" ? (
+              <UserProfile
+                data={profileKey === usersView.user ? profileData : null}
+                loading={
+                  (profileLoading || profileKey !== usersView.user) &&
+                  !(profileKey === usersView.user && profileData)
+                }
+                error={profileKey === usersView.user ? profileError : null}
+                onRetry={() => {
+                  if (usersView.kind === "profile") {
+                    delete profileCache.current[usersView.user];
+                  }
+                  setProfileNonce((n) => n + 1);
+                }}
+                onBack={() => setUsersView({ kind: "search" })}
+                onOpenUrl={openExternal}
+                onOpenScore={(s) => {
+                  if (s.beatmapsetId != null) {
+                    setMapView({ setId: s.beatmapsetId, beatmapId: s.beatmapId });
+                  }
+                }}
+              />
+            ) : (
+              rankingBody
+            ))}
+          {tab === "profile" && (
+            <UserProfile
+              data={profileKey === (ownKey || "me") ? profileData : null}
+              loading={
+                (profileLoading || profileKey !== (ownKey || "me")) &&
+                !(profileKey === (ownKey || "me") && profileData)
+              }
+              error={profileKey === (ownKey || "me") ? profileError : null}
+              onRetry={() => {
+                delete profileCache.current[ownKey || "me"];
+                setProfileNonce((n) => n + 1);
+              }}
+              onOpenUrl={openExternal}
+              onOpenScore={(s) => {
+                if (s.beatmapsetId != null) {
+                  setMapView({ setId: s.beatmapsetId, beatmapId: s.beatmapId });
+                }
+              }}
+            />
+          )}
+        </>
+      );
+    }
   }
 
   return (

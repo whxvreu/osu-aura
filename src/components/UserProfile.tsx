@@ -9,6 +9,8 @@ interface UserProfileProps {
   onRetry: () => void;
   onBack?: () => void;
   onOpenUrl: (url: string) => void;
+  /** Open the beatmap page (and its leaderboard) inside the island. */
+  onOpenScore?: (score: OsuUserScore) => void;
 }
 
 function flag(code?: string | null): string {
@@ -55,18 +57,31 @@ function rankClass(rank?: string | null): string {
   return "is-d";
 }
 
-function ScoreRow({ s, onOpenUrl }: { s: OsuUserScore; onOpenUrl: (url: string) => void }) {
+function ScoreRow({
+  s,
+  onOpenUrl,
+  onOpenScore,
+}: {
+  s: OsuUserScore;
+  onOpenUrl: (url: string) => void;
+  onOpenScore?: (score: OsuUserScore) => void;
+}) {
   const rating =
     typeof s.difficultyRating === "number" ? `${s.difficultyRating.toFixed(2)}★` : "";
   const date = s.createdAt ? fmtDate(s.createdAt) : "";
   const weight =
     typeof s.weightPct === "number" ? `${s.weightPct.toFixed(0)}% вес` : "";
+  const open = () => {
+    if (s.beatmapsetId == null) return;
+    if (onOpenScore) onOpenScore(s);
+    else onOpenUrl(`https://osu.ppy.sh/beatmapsets/${s.beatmapsetId}`);
+  };
   return (
     <button
       type="button"
       className="uprof__score"
-      title="Открыть карту на osu.ppy.sh"
-      onClick={() => s.beatmapsetId && onOpenUrl(`https://osu.ppy.sh/beatmapsets/${s.beatmapsetId}`)}
+      title="Открыть страницу карты и лидерборд"
+      onClick={open}
     >
       <div className="uprof__score-cover">
         {s.cover ? <img src={s.cover} alt="" loading="lazy" draggable={false} /> : <span>♪</span>}
@@ -98,7 +113,15 @@ function ScoreRow({ s, onOpenUrl }: { s: OsuUserScore; onOpenUrl: (url: string) 
   );
 }
 
-export function UserProfile({ data, loading, error, onRetry, onBack, onOpenUrl }: UserProfileProps) {
+export function UserProfile({
+  data,
+  loading,
+  error,
+  onRetry,
+  onBack,
+  onOpenUrl,
+  onOpenScore,
+}: UserProfileProps) {
   const p = data?.profile ?? null;
   const letter = useMemo(() => (p?.username ?? "?").slice(0, 1).toUpperCase(), [p]);
   const grades = p?.gradeCounts ?? null;
@@ -263,7 +286,12 @@ export function UserProfile({ data, loading, error, onRetry, onBack, onOpenUrl }
           </div>
         ) : (
           data.topScores.map((s, i) => (
-            <ScoreRow key={`${s.beatmapId ?? i}-${i}`} s={s} onOpenUrl={onOpenUrl} />
+            <ScoreRow
+              key={`${s.beatmapId ?? i}-${i}`}
+              s={s}
+              onOpenUrl={onOpenUrl}
+              onOpenScore={onOpenScore}
+            />
           ))
         )}
       </div>

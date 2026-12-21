@@ -1001,6 +1001,185 @@ pub async fn osu_user_profile(app: AppHandle, user: String) -> Result<serde_json
     .map_err(|e| format!("profile task: {e}"))?
 }
 
+#[tauri::command]
+pub async fn osu_rankings(
+    app: AppHandle,
+    ranking_type: String,
+    country: String,
+    page: u32,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let rt = if ranking_type == "score" { "score" } else { "performance" };
+        let page = page.max(1);
+        let mut url = format!("{API_BASE}/rankings/osu/{rt}?page={page}");
+        let c = country.trim();
+        if !c.is_empty() {
+            url.push_str("&country=");
+            url.push_str(&url_encode(c));
+        }
+        let raw = api_get_authed(&app, &url)?;
+        let mut users = Vec::new();
+        if let Some(arr) = raw.get("ranking").and_then(|r| r.as_array()) {
+            for entry in arr {
+                let user = entry.get("user");
+                let stats = serde_json::json!({
+                    "pp": entry.get("pp"),
+                    "global_rank": entry.get("global_rank"),
+                    "country_rank": entry.get("country_rank"),
+                    "hit_accuracy": entry.get("hit_accuracy"),
+                    "play_count": entry.get("play_count"),
+                    "level": entry.get("level"),
+                    "grade_counts": entry.get("grade_counts"),
+                    "play_time": entry.get("play_time"),
+                    "total_hits": entry.get("total_hits"),
+                    "maximum_combo": entry.get("maximum_combo"),
+                    "ranked_score": entry.get("ranked_score"),
+                    "total_score": entry.get("total_score"),
+                    "replays_watched_by_others": entry.get("replays_watched_by_others"),
+                });
+                let synth = serde_json::json!({
+                    "id": user.and_then(|u| u.get("id")),
+                    "username": user.and_then(|u| u.get("username")),
+                    "avatar_url": user.and_then(|u| u.get("avatar_url")),
+                    "country_code": user.and_then(|u| u.get("country_code")),
+                    "is_active": user.and_then(|u| u.get("is_active")),
+                    "is_supporter": user.and_then(|u| u.get("is_supporter")),
+                    "statistics": stats,
+                });
+                users.push(norm_user(&synth));
+            }
+        }
+        let next_page = raw
+            .get("cursor")
+            .and_then(|c| c.get("page"))
+            .and_then(|p| p.as_u64());
+        Ok(serde_json::json!({ "users": users, "nextPage": next_page, "page": page }))
+    })
+    .await
+    .map_err(|e| format!("rankings task: {e}"))?
+}
+
+#[tauri::command]
+pub async fn osu_beatmapset(app: AppHandle, set_id: u64) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let raw = api_get_authed(&app, &format!("{API_BASE}/beatmapsets/{set_id}"))?;
+        let diffs: Vec<serde_json::Value> = raw
+            .get("beatmaps")
+            .and_then(|b| b.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .map(|b| {
+                        serde_json::json!({
+                            "id": b.get("id"),
+                            "version": b.get("version"),
+                            "difficultyRating": b.get("difficulty_rating"),
+                            "mode": b.get("mode"),
+                            "ar": b.get("ar"),
+                            "cs": b.get("cs"),
+                            "hp": b.get("drain"),
+                            "od": b.get("accuracy"),
+                            "totalLength": b.get("total_length"),
+                            "hitLength": b.get("hit_length"),
+                            "bpm": b.get("bpm"),
+                            "maxCombo": b.get("max_combo"),
+                            "playcount": b.get("playcount"),
+                            "circles": b.get("count_circles"),
+                            "sliders": b.get("count_sliders"),
+                            "spinners": b.get("count_spinners"),
+                            "difficultyName": b.get("difficulty_name"),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let desc = raw.get("description").and_then(|d| d.as_str()).unwrap_or("");
+        let desc_short: String = desc.chars().take(700).collect();
+        Ok(serde_json::json!({
+            "id": raw.get("id"),
+            "artist": raw.get("artist"),
+            "title": raw.get("title"),
+            "creator": raw.get("creator"),
+            "status": raw.get("status"),
+            "bpm": raw.get("bpm"),
+            "favouriteCount": raw.get("favourite_count"),
+            "playCount": raw.get("play_count"),
+            "rankedDate": raw.get("ranked_date"),
+            "tags": raw.get("tags"),
+            "description": desc_short,
+            "covers": raw.get("covers"),
+            "video": raw.get("video").and_then(|v| v.as_bool()).unwrap_or(false),
+            "storyboard": raw.get("storyboard").and_then(|v| v.as_bool()).unwrap_or(false),
+            "beatmaps": diffs,
+        }))
+    })
+    .await
+    .map_err(|e| format!("beatmapset task: {e}"))?
+}
+
+#[tauri::command]
+pub async fn osu_beatmap_scores(
+    app: AppHandle,
+    beatmap_id: u64,
+    leaderboard_type: String,
+    mods: String,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut url = format!("{API_BASE}/beatmaps/{beatmap_id}/scores?mode=osu&limit=25&legacy_only=1");
+        let lt = leaderboard_type.trim();
+        if !lt.is_empty() {
+            url.push_str("&type=");
+            url.push_str(&url_encode(lt));
+        }
+        let m = mods.trim();
+        if !m.is_empty() {
+            url.push_str("&mods=");
+            url.push_str(&url_encode(m));
+        }
+        let raw = api_get_authed(&app, &url)?;
+        let total = raw.get("score_count").and_then(|v| v.as_u64());
+        let mut out = Vec::new();
+        if let Some(arr) = raw.get("scores").and_then(|s| s.as_array()) {
+            for (i, s) in arr.iter().take(25).enumerate() {
+                let u = s.get("user");
+                let mods: Vec<String> = s
+                    .get("mods")
+                    .and_then(|m| m.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|m| {
+                                m.as_str().map(|x| x.to_string()).or_else(|| {
+                                    m.get("acronym")
+                                        .and_then(|x| x.as_str())
+                                        .map(|x| x.to_string())
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                out.push(serde_json::json!({
+                    "position": i + 1,
+                    "rank": s.get("rank"),
+                    "pp": s.get("pp"),
+                    "score": s.get("score"),
+                    "accuracy": s.get("accuracy"),
+                    "combo": s.get("max_combo"),
+                    "mods": mods.join(""),
+                    "createdAt": s.get("created_at"),
+                    "user": {
+                        "id": u.and_then(|x| x.get("id")),
+                        "username": u.and_then(|x| x.get("username")),
+                        "avatarUrl": u.and_then(|x| x.get("avatar_url")),
+                        "countryCode": u.and_then(|x| x.get("country_code")),
+                    }
+                }));
+            }
+        }
+        Ok(serde_json::json!({ "total": total, "scores": out }))
+    })
+    .await
+    .map_err(|e| format!("beatmap scores task: {e}"))?
+}
+
 fn emit_download(app: &AppHandle, update: DownloadUpdate) {
     let _ = app.emit("osu-download", update);
 }

@@ -6,7 +6,11 @@ import {
   type IslandHoldEvent,
   type MapInfo,
   type MapMedia,
+  type OsuBeatmap,
+  type OsuBeatmapScores,
   type OsuBeatmapset,
+  type OsuBeatmapsetDetail,
+  type OsuRankingResult,
   type OsuSearchResult,
   type OsuUser,
   type OsuUserProfileData,
@@ -562,6 +566,98 @@ export function userProfile(user: string): OsuUserProfileData {
     };
   });
   return { profile: found, topScores };
+}
+
+export function rankings(rankingType: string, country: string, page: number): OsuRankingResult {
+  const countries = country ? [country] : ["KR", "RU", "US", "AU", "PL", "UA", "DE", "JP"];
+  const base = mockUsers.slice();
+  const users: OsuUser[] = [];
+  const offset = (page - 1) * 8;
+  for (let i = 0; i < 8; i++) {
+    const src = base[(i + offset) % base.length];
+    const mul = rankingType === "score" ? 1000 : 1;
+    users.push({
+      ...src,
+      id: src.id + (i + offset) * 1000,
+      username: i < base.length && page === 1 ? src.username : `${src.username}_${i + offset + 1}`,
+      avatarUrl: null,
+      countryCode: country || countries[i % countries.length],
+      pp: rankingType === "score" ? null : Math.max(100, (src.pp ?? 1000) - (i + offset) * 37.5),
+      globalRank: i + offset + 1,
+      countryRank: country ? i + offset + 1 : Math.floor((i + offset) / 3) + 1,
+      rankedScore:
+        rankingType === "score"
+          ? Math.max(1, 900000000000 - (i + offset) * 12345678901) * mul
+          : src.rankedScore ?? null,
+    });
+  }
+  return { users, nextPage: page < 3 ? page + 1 : null, page };
+}
+
+export function beatmapset(setId: number): OsuBeatmapsetDetail {
+  ensureArt();
+  const set: OsuBeatmapset = mockSets.find((s) => s.id === setId) ?? mockSets[0];
+  const diffs = (set.beatmaps ?? []).map((b: OsuBeatmap, i: number) => ({
+    id: b.id,
+    version: b.version,
+    difficultyRating: b.difficulty_rating,
+    mode: b.mode,
+    ar: b.ar ?? 9,
+    cs: b.cs ?? 4,
+    hp: 5 + i,
+    od: 8 + i * 0.5,
+    totalLength: b.total_length ?? 154,
+    hitLength: (b.total_length ?? 154) - 5,
+    bpm: set.bpm ?? 174,
+    maxCombo: 400 + i * 213,
+    playcount: 120000 + i * 54000,
+    circles: 240 + i * 30,
+    sliders: 170 + i * 15,
+    spinners: 1 + i,
+  }));
+  return {
+    id: set.id,
+    artist: set.artist,
+    title: set.title,
+    creator: set.creator,
+    status: set.status,
+    bpm: set.bpm ?? 174,
+    favouriteCount: set.favourite_count ?? 1000,
+    playCount: set.play_count ?? 100000,
+    rankedDate: set.ranked_date ?? null,
+    tags: "demo mock rhythm electronic",
+    description:
+      "Демо-описание карты для превью страницы. Здесь мог бы быть текст от маппера, но в mock-режиме он статичный.",
+    covers: { list: bgData ?? undefined, card: bgData ?? undefined },
+    video: false,
+    storyboard: true,
+    beatmaps: diffs,
+  };
+}
+
+export function beatmapScores(beatmapId: number, _leaderboardType: string): OsuBeatmapScores {
+  const ranks = ["XH", "SH", "S", "A", "A", "B", "A", "S", "B", "C"];
+  const mods = ["HDHRNC", "HDDT", "DT", "", "HDHR", "HR", "HD", "DT", "", "HT"];
+  const scores = Array.from({ length: 10 }, (_, i) => {
+    const u = mockUsers[(i + beatmapId) % mockUsers.length];
+    return {
+      position: i + 1,
+      rank: ranks[i % ranks.length],
+      pp: Math.max(50, 420.5 - i * 33.7),
+      score: 12345678 - i * 812345,
+      accuracy: 0.992 - i * 0.0075,
+      combo: 1240 - i * 70,
+      mods: mods[i % mods.length],
+      createdAt: "2026-04-10T10:47:03Z",
+      user: {
+        id: u.id + i * 17,
+        username: i === 0 ? u.username : `${u.username}${i}`,
+        avatarUrl: null,
+        countryCode: u.countryCode,
+      },
+    };
+  });
+  return { total: 120345, scores };
 }
 
 // Called from DynamicIsland pointer handlers in browser preview mode.
