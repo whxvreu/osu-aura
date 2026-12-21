@@ -17,12 +17,38 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
-#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+fn default_true() -> bool {
+    true
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            uid: None,
+            name: None,
+            discord_enabled: true,
+            suppress_osu_rp: true,
+            discord_app_id: None,
+            osu_rp_prev: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Prefs {
     #[serde(default)]
     pub uid: Option<u32>,
     #[serde(default)]
     pub name: Option<String>,
+    #[serde(default = "default_true")]
+    pub discord_enabled: bool,
+    #[serde(default = "default_true")]
+    pub suppress_osu_rp: bool,
+    #[serde(default)]
+    pub discord_app_id: Option<String>,
+    /// Previous value of `DiscordRichPresence` in osu!'s user config (to restore it).
+    #[serde(default)]
+    pub osu_rp_prev: Option<u32>,
 }
 
 pub struct AppState {
@@ -54,7 +80,11 @@ impl AppState {
         let prefs: Prefs = fs::read_to_string(&prefs_path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+            .unwrap_or(Prefs {
+                discord_enabled: true,
+                suppress_osu_rp: true,
+                ..Default::default()
+            });
         let oauth_path = config_dir.join("oauth.json");
         let oauth = crate::osu_api::load_oauth(&oauth_path);
         AppState {
@@ -249,7 +279,7 @@ pub fn ensure_auto_uid(app: &AppHandle, state: &AppState, name: &str, configured
     if configured_uid.is_some() {
         return None;
     }
-    if let Some(uid) = auto_uid_for(state, &Prefs { uid: None, name: None }, name) {
+    if let Some(uid) = auto_uid_for(state, &Prefs { uid: None, name: None, ..Default::default() }, name) {
         return Some(uid);
     }
     let already = state

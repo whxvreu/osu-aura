@@ -1,4 +1,5 @@
 mod demo;
+mod discord;
 mod hub;
 mod input;
 mod model;
@@ -109,6 +110,7 @@ pub fn run() {
             input::spawn(handle.clone(), ctrl_for_setup);
             input::spawn_overlay_visibility(handle.clone());
             hub::spawn_state_loop(handle.clone());
+            discord::spawn(handle.clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -121,6 +123,9 @@ pub fn run() {
             hub::set_demo,
             hub::set_hold_ms,
             hub::set_overlay_interactive,
+            discord::get_discord_prefs,
+            discord::set_discord_prefs,
+            discord::discord_status,
             osu_api::oauth_status,
             osu_api::oauth_save_credentials,
             osu_api::oauth_login,
@@ -137,6 +142,11 @@ pub fn run() {
             hub::set_name,
             hub::reload_reader,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                discord::shutdown();
+            }
+        });
 }

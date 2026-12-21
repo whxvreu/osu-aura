@@ -126,6 +126,12 @@ export interface IslandHoldEvent {
   progress: number;
 }
 
+export interface DiscordPrefs {
+  enabled: boolean;
+  suppressOsuRp: boolean;
+  appId: string | null;
+}
+
 export interface OAuthStatus {
   hasCredentials: boolean;
   loggedIn: boolean;

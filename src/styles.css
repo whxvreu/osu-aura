@@ -1777,6 +1777,10 @@ input {
   color: #ffd60a;
 }
 
+.ebar__field--wide input {
+  width: 148px;
+}
+
 .ebar__group--inputs {
   gap: 9px;
 }

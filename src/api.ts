@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   Diag,
+  DiscordPrefs,
   DownloadUpdate,
   IslandHoldEvent,
   MapMedia,
@@ -77,6 +78,18 @@ export async function setHoldMs(ms: number): Promise<void> {
   } catch {
     // ignored
   }
+}
+
+export async function getDiscordPrefs(): Promise<DiscordPrefs> {
+  if (!IS_TAURI) {
+    return { enabled: true, suppressOsuRp: true, appId: "1584567020026859583" };
+  }
+  return invoke<DiscordPrefs>("get_discord_prefs");
+}
+
+export async function setDiscordPrefs(prefs: DiscordPrefs): Promise<DiscordPrefs> {
+  if (!IS_TAURI) return prefs;
+  return invoke<DiscordPrefs>("set_discord_prefs", { prefs });
 }
 
 export async function setOverlayInteractive(on: boolean): Promise<void> {
@@ -271,6 +284,8 @@ export const api = {
   setEditMode,
   setDemo,
   setHoldMs,
+  getDiscordPrefs,
+  setDiscordPrefs,
   setOverlayInteractive,
   oauthStatus,
   oauthSaveCredentials,

@@ -33,7 +33,7 @@ import {
   type Size,
   type WidgetId,
 } from "./store";
-import { DEFAULT_PALETTE, type Diag, type Snapshot } from "./types";
+import { DEFAULT_PALETTE, type Diag, type DiscordPrefs, type Snapshot } from "./types";
 
 interface Guides {
   v: number | null;
@@ -471,6 +471,41 @@ function EditBar({
   const [newName, setNewName] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
+  const [discord, setDiscord] = useState<DiscordPrefs | null>(null);
+  const [discordId, setDiscordId] = useState("");
+
+  useEffect(() => {
+    if (!editMode) return;
+    let alive = true;
+    api
+      .getDiscordPrefs()
+      .then((d) => {
+        if (!alive) return;
+        setDiscord(d);
+        setDiscordId(d.appId ?? "");
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [editMode]);
+
+  const applyDiscord = async (patch: Partial<DiscordPrefs>) => {
+    const base: DiscordPrefs = discord ?? { enabled: true, suppressOsuRp: true, appId: null };
+    const next = { ...base, ...patch };
+    setDiscord(next);
+    try {
+      await api.setDiscordPrefs(next);
+    } catch {
+      // ignored
+    }
+  };
+
+  const applyDiscordId = async () => {
+    const id = discordId.trim();
+    await applyDiscord({ appId: id.length > 0 ? id : null });
+    setSaved("Discord ID сохранён");
+  };
 
   useEffect(() => {
     if (!editMode) return;
@@ -619,6 +654,19 @@ function EditBar({
         </button>
       </div>
 
+      <div className="ebar__group">
+        <Toggle
+          checked={discord?.enabled ?? true}
+          onChange={(v) => void applyDiscord({ enabled: v })}
+          label="Discord RP"
+        />
+        <Toggle
+          checked={discord?.suppressOsuRp ?? true}
+          onChange={(v) => void applyDiscord({ suppressOsuRp: v })}
+          label="Убрать активность osu!"
+        />
+      </div>
+
       <div className="ebar__group ebar__group--inputs">
         <label className="ebar__field">
           <span>osu! UID</span>
@@ -645,6 +693,25 @@ function EditBar({
               if (e.key === "Enter") void applyName();
             }}
             placeholder="из osu!"
+            spellCheck={false}
+          />
+        </label>
+        <label
+          className="ebar__field ebar__field--wide"
+          title="Application ID из discord.com/developers/applications (Rich Presence)"
+        >
+          <span>Discord ID</span>
+          <input
+            value={discordId}
+            onChange={(e) => setDiscordId(e.target.value.replace(/[^0-9]/g, ""))}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void applyDiscordId();
+            }}
+            onBlur={() => {
+              if (discordId.trim() !== (discord?.appId ?? "")) void applyDiscordId();
+            }}
+            placeholder="1584567020026859583"
+            inputMode="numeric"
             spellCheck={false}
           />
         </label>
