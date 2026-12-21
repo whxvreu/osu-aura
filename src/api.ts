@@ -1,0 +1,152 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type {
+  Diag,
+  IslandHoldEvent,
+  MapMedia,
+  Snapshot,
+} from "./types";
+import * as mock from "./mock";
+
+export const IS_TAURI =
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+type Unsub = () => void;
+
+async function listenTauri<T>(event: string, cb: (payload: T) => void): Promise<Unsub> {
+  const unlisten = await listen<T>(event, (e) => cb(e.payload));
+  return unlisten;
+}
+
+export async function getSnapshot(): Promise<Snapshot> {
+  return IS_TAURI ? invoke<Snapshot>("get_snapshot") : mock.snapshot();
+}
+
+export async function getDiag(): Promise<Diag> {
+  return IS_TAURI ? invoke<Diag>("get_diag") : mock.diag();
+}
+
+export async function getAudio(key: string): Promise<string | null> {
+  if (!IS_TAURI) return null;
+  try {
+    return await invoke<string | null>("get_audio", { key });
+  } catch {
+    return null;
+  }
+}
+
+export async function getMedia(key: string): Promise<MapMedia | null> {
+  if (!IS_TAURI) {
+    const m = mock.media();
+    return m.key === key ? m : null;
+  }
+  return invoke<MapMedia | null>("get_media", { key });
+}
+
+export async function setEditMode(enabled: boolean): Promise<void> {
+  if (!IS_TAURI) {
+    mock.setEdit(enabled);
+    return;
+  }
+  await invoke("set_edit_mode", { enabled });
+}
+
+export async function setDemo(enabled: boolean): Promise<void> {
+  if (!IS_TAURI) {
+    mock.setDemo(enabled);
+    return;
+  }
+  await invoke("set_demo", { enabled });
+}
+
+export async function setHoldMs(ms: number): Promise<void> {
+  if (!IS_TAURI) {
+    mock.setHoldMs(ms);
+    return;
+  }
+  try {
+    await invoke("set_hold_ms", { ms: Math.round(ms) });
+  } catch {
+    // ignored
+  }
+}
+
+export async function setUid(uid: string | null): Promise<number | null> {
+  if (!IS_TAURI) {
+    mock.setUid(uid);
+    return null;
+  }
+  return invoke<number | null>("set_uid", { uid });
+}
+
+export async function setName(name: string | null): Promise<void> {
+  if (!IS_TAURI) {
+    mock.setName(name);
+    return;
+  }
+  await invoke("set_name", { name });
+}
+
+export interface CssRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export async function reportIslandRect(rect: CssRect, dpr: number): Promise<void> {
+  if (!IS_TAURI) return;
+  try {
+    await invoke("set_island_rect", { rect, dpr });
+  } catch {
+    // ignored: window may be closing
+  }
+}
+
+export async function onState(cb: (s: Snapshot) => void): Promise<Unsub> {
+  return IS_TAURI ? listenTauri<Snapshot>("state", cb) : mock.onState(cb);
+}
+
+export async function onDiag(cb: (d: Diag) => void): Promise<Unsub> {
+  if (!IS_TAURI) return () => {};
+  return listenTauri<Diag>("diag", cb);
+}
+
+export async function onEditMode(cb: (v: boolean) => void): Promise<Unsub> {
+  return IS_TAURI ? listenTauri<boolean>("edit-mode", cb) : mock.onEdit(cb);
+}
+
+export async function onIslandHover(cb: (over: boolean) => void): Promise<Unsub> {
+  return IS_TAURI ? listenTauri<boolean>("island-hover", cb) : mock.onHover(cb);
+}
+
+export async function onIslandHold(cb: (e: IslandHoldEvent) => void): Promise<Unsub> {
+  return IS_TAURI ? listenTauri<IslandHoldEvent>("island-hold", cb) : mock.onHold(cb);
+}
+
+export const api = {
+  getSnapshot,
+  getDiag,
+  getMedia,
+  getAudio,
+  setEditMode,
+  setDemo,
+  setHoldMs,
+  setUid,
+  setName,
+  reportIslandRect,
+  onState,
+  onDiag,
+  onEditMode,
+  onIslandHover,
+  onIslandHold,
+};
+
+export const mockPointer = {
+  hover: (over: boolean) => {
+    if (!IS_TAURI) mock.pointerHover(over);
+  },
+  down: (pressed: boolean) => {
+    if (!IS_TAURI) mock.pointerDown(pressed);
+  },
+};

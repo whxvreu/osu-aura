@@ -1,0 +1,382 @@
+import {
+  DEFAULT_PALETTE,
+  type Diag,
+  type Gameplay,
+  type Hits,
+  type IslandHoldEvent,
+  type MapInfo,
+  type MapMedia,
+  type Palette,
+  type Snapshot,
+} from "./types";
+
+// Browser-only demo backend so the UI can be previewed without Tauri.
+
+const palette: Palette = {
+  accent: "#FF6B8B",
+  accent2: "#8E6BFF",
+  tint: "#170F2B",
+  ink: "#F8F4FF",
+  isDark: true,
+  bgAvg: "#2C1B52",
+};
+
+const map: MapInfo = {
+  key: "demo|synthwave.osu",
+  folder: "demo",
+  osuFile: "synthwave.osu",
+  artist: "Kurokotei",
+  title: "Midnight Circuit (Night Drive Mix)",
+  creator: "vibecoddd",
+  version: "Insane",
+  ar: 9.4,
+  cs: 4,
+  od: 9,
+  hp: 5.5,
+  stars: 5.87,
+  previewPp: 312.4,
+  maxCombo: 1042,
+  lengthMs: 154000,
+  firstObjMs: 1100,
+  bpm: 174,
+  mods: 24,
+  modsStr: "HDHR",
+  beatmapId: 0,
+  setId: 0,
+  bgName: "bg.jpg",
+  hasBg: true,
+};
+
+function makeBackground(): string {
+  if (typeof document === "undefined") return "";
+  const c = document.createElement("canvas");
+  c.width = 960;
+  c.height = 600;
+  const g = c.getContext("2d")!;
+  const sky = g.createLinearGradient(0, 0, 0, 600);
+  sky.addColorStop(0, "#100a2c");
+  sky.addColorStop(0.45, "#3b1a6e");
+  sky.addColorStop(0.72, "#c33d7d");
+  sky.addColorStop(1, "#ff9a62");
+  g.fillStyle = sky;
+  g.fillRect(0, 0, 960, 600);
+  // stars
+  for (let i = 0; i < 140; i++) {
+    const x = Math.random() * 960;
+    const y = Math.random() * 300;
+    g.fillStyle = `rgba(255,255,255,${0.15 + Math.random() * 0.6})`;
+    g.fillRect(x, y, 1.5, 1.5);
+  }
+  // sun
+  const sun = g.createLinearGradient(0, 250, 0, 440);
+  sun.addColorStop(0, "#ffe27a");
+  sun.addColorStop(0.5, "#ff8e6e");
+  sun.addColorStop(1, "#ff4f9a");
+  g.fillStyle = sun;
+  g.beginPath();
+  g.arc(480, 350, 125, 0, Math.PI * 2);
+  g.fill();
+  // sun stripes
+  g.globalCompositeOperation = "destination-out";
+  for (let i = 0; i < 5; i++) {
+    g.fillRect(330, 360 + i * 18, 300, 5 + i * 1.5);
+  }
+  g.globalCompositeOperation = "source-over";
+  // hills
+  g.fillStyle = "#1a0d3a";
+  g.beginPath();
+  g.moveTo(0, 440);
+  g.lineTo(140, 360);
+  g.lineTo(300, 450);
+  g.lineTo(460, 390);
+  g.lineTo(660, 460);
+  g.lineTo(830, 370);
+  g.lineTo(960, 430);
+  g.lineTo(960, 600);
+  g.lineTo(0, 600);
+  g.closePath();
+  g.fill();
+  // grid
+  g.strokeStyle = "rgba(142,107,255,0.55)";
+  g.lineWidth = 1.2;
+  for (let i = 0; i < 12; i++) {
+    g.beginPath();
+    g.moveTo(480 + (i - 6) * 26, 500);
+    g.lineTo(480 + (i - 6) * 150, 600);
+    g.stroke();
+  }
+  for (let i = 0; i < 5; i++) {
+    const y = 505 + i * i * 4.5 + i * 8;
+    g.beginPath();
+    g.moveTo(0, y);
+    g.lineTo(960, y);
+    g.stroke();
+  }
+  return c.toDataURL("image/jpeg", 0.86);
+}
+
+function makeAvatar(letter: string): string {
+  if (typeof document === "undefined") return "";
+  const c = document.createElement("canvas");
+  c.width = 128;
+  c.height = 128;
+  const g = c.getContext("2d")!;
+  const grad = g.createLinearGradient(0, 0, 128, 128);
+  grad.addColorStop(0, "#FF6B8B");
+  grad.addColorStop(0.55, "#A066FF");
+  grad.addColorStop(1, "#4F7DFF");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  g.fillStyle = "rgba(255,255,255,0.16)";
+  g.beginPath();
+  g.arc(96, 26, 56, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = "#FFFFFF";
+  g.font = "800 64px Inter, Segoe UI, sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText(letter.toUpperCase(), 64, 70);
+  return c.toDataURL("image/png");
+}
+
+let bgData: string | null = null;
+let avatarData: string | null = null;
+
+function ensureArt() {
+  if (typeof document === "undefined") return;
+  if (!bgData) bgData = makeBackground();
+  if (!avatarData) avatarData = makeAvatar("V");
+}
+
+let snapshotValue: Snapshot | null = null;
+const stateListeners = new Set<(s: Snapshot) => void>();
+const editListeners = new Set<(v: boolean) => void>();
+const hoverListeners = new Set<(v: boolean) => void>();
+const holdListeners = new Set<(e: IslandHoldEvent) => void>();
+
+let hover = false;
+let down = false;
+let holding = false;
+let holdStart = 0;
+let editMode = false;
+let demoEnabled = true;
+let holdMs = 700;
+
+const started = Date.now() - 46_000;
+const errorLog: number[] = [];
+
+function hash(n: number): number {
+  let x = (n ^ 0x9e3779b9) >>> 0;
+  x = Math.imul(x ^ (x >>> 16), 0x7feb352d) >>> 0;
+  x = Math.imul(x ^ (x >>> 15), 0x846ca68b) >>> 0;
+  return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
+}
+
+function simulate(now: number): Snapshot {
+  ensureArt();
+  const t = Math.max(0, now - started);
+  const mods = map.mods;
+  const rate = 10.6;
+  const estTotal = Math.floor((map.lengthMs / 1000) * rate * 0.86);
+  const target = Math.min(estTotal, Math.floor((t / 1000) * rate * 0.86));
+  while (errorLog.length < Math.min(target, 64)) {
+    const idx = 46 * rate * 0.86 + errorLog.length;
+    errorLog.push((hash(idx) - 0.5) * 34 + Math.sin(idx * 0.045) * 5);
+  }
+  if (errorLog.length > 64) errorLog.splice(0, errorLog.length - 64);
+  const hits: Hits = { n300: 0, n100: 0, n50: 0, miss: 0, sliderBreaks: 0 };
+  let combo = 0;
+  let maxCombo = 0;
+  for (let i = 0; i < target; i++) {
+    const r = hash(i + 7);
+    const miss = (i >= 120 && i < 122) || hash(i + 0xabc) < 0.006;
+    if (miss) {
+      hits.miss++;
+      combo = 0;
+      continue;
+    }
+    if (r < 0.095) hits.n100++;
+    else if (r < 0.108) hits.n50++;
+    else hits.n300++;
+    combo++;
+    if (combo > maxCombo) maxCombo = combo;
+  }
+  const total = hits.n300 + hits.n100 + hits.n50 + hits.miss;
+  const accuracy =
+    total > 0
+      ? ((hits.n300 * 300 + hits.n100 * 100 + hits.n50 * 50) / (total * 300)) * 100
+      : 100;
+  let grade = "-";
+  if (total > 0) {
+    if (hits.n100 === 0 && hits.n50 === 0 && hits.miss === 0) grade = "SS";
+    else if (accuracy >= 95 || (accuracy >= 93 && hits.miss === 0)) grade = "S";
+    else if (accuracy >= 90) grade = "A";
+    else if (accuracy >= 80) grade = "B";
+    else if (accuracy >= 70) grade = "C";
+    else grade = "D";
+  }
+  const progress = Math.min(1, t / map.lengthMs);
+  const basePp = 118 + 190 * Math.pow(progress, 1.35) + (accuracy - 97) * 24;
+  const fc = 312.6;
+  const live = Math.max(0, basePp + Math.sin(t / 2400) * 0.35);
+  const fcLive = basePp * 1.09 + 24;
+  const recent = errorLog.slice(-10);
+  const mean = recent.reduce((a, b) => a + b, 0) / Math.max(1, recent.length);
+  const variance =
+    recent.reduce((a, b) => a + (b - mean) * (b - mean), 0) / Math.max(1, recent.length);
+  const ur = recent.length > 1 ? Math.sqrt(variance) * 10 : 0;
+  const hp = Math.min(1, Math.max(0.08, 0.9 + 0.055 * Math.sin(now / 1300) - hits.miss * 0.006));
+  const score = Math.floor((hits.n300 * 300 + hits.n100 * 100 + hits.n50 * 50) * (1 + combo / 25));
+  const gameplay: Gameplay = {
+    active: true,
+    paused: false,
+    score,
+    accuracy,
+    combo,
+    maxCombo,
+    hp,
+    hits,
+    timeMs: Math.floor(t),
+    progress,
+    hitErrors: errorLog.map((e) => Math.round(e * 10) / 10),
+    ur,
+    pp: { live, fc: fcLive || fc, delta: Math.cos(t / 900) * 0.6 },
+    grade,
+  };
+  return {
+    connected: true,
+    demo: demoEnabled,
+    gameState: "playing",
+    tick: Math.floor(t / 33),
+    map: { ...map, mods },
+    player: { name: "vibecoddd", avatar: avatarData },
+    gameplay,
+    resultPp: null,
+    palette,
+    editMode,
+    message: null,
+  };
+}
+
+function emitState() {
+  const s = simulate(Date.now());
+  snapshotValue = s;
+  stateListeners.forEach((cb) => cb(s));
+}
+
+let timer: number | null = null;
+function ensureTimer() {
+  if (timer != null) return;
+  timer = window.setInterval(emitState, 33);
+  window.setInterval(tickHold, 16);
+}
+
+let prevDown = false;
+function tickHold() {
+  if (!hover || !down) {
+    if (holding) {
+      holding = false;
+      holdListeners.forEach((cb) => cb({ phase: "cancel", progress: 0 }));
+    }
+    prevDown = false;
+    return;
+  }
+  if (!holding && !prevDown) {
+    holding = true;
+    holdStart = performance.now();
+    holdListeners.forEach((cb) => cb({ phase: "start", progress: 0 }));
+  }
+  prevDown = down;
+  if (!holding) return;
+  const p = (performance.now() - holdStart) / Math.max(100, holdMs);
+  if (p >= 1) {
+    holding = false;
+    holdListeners.forEach((cb) => cb({ phase: "complete", progress: 1 }));
+  } else {
+    holdListeners.forEach((cb) => cb({ phase: "progress", progress: p }));
+  }
+}
+
+export function onState(cb: (s: Snapshot) => void): () => void {
+  ensureTimer();
+  stateListeners.add(cb);
+  emitState();
+  return () => stateListeners.delete(cb);
+}
+export function onEdit(cb: (v: boolean) => void): () => void {
+  editListeners.add(cb);
+  return () => editListeners.delete(cb);
+}
+export function onHover(cb: (v: boolean) => void): () => void {
+  ensureTimer();
+  hoverListeners.add(cb);
+  return () => hoverListeners.delete(cb);
+}
+export function onHold(cb: (e: IslandHoldEvent) => void): () => void {
+  ensureTimer();
+  holdListeners.add(cb);
+  return () => holdListeners.delete(cb);
+}
+export function snapshot(): Snapshot {
+  ensureArt();
+  if (!snapshotValue) snapshotValue = simulate(Date.now());
+  return snapshotValue;
+}
+export function media(): MapMedia {
+  ensureArt();
+  return { key: map.key, bgData, palette };
+}
+export function diag(): Diag {
+  return {
+    processFound: false,
+    processName: null,
+    pid: 0,
+    base: "",
+    size: 0,
+    patterns: [],
+    statusRaw: null,
+    mode: null,
+    notes: [
+      "Browser preview: mock backend active",
+      "Real memory reading runs in the Tauri desktop app",
+    ],
+    osuDir: "H:\\osu!",
+    demo: true,
+  };
+}
+export function setEdit(v: boolean) {
+  editMode = v;
+  editListeners.forEach((cb) => cb(v));
+  emitState();
+}
+export function setDemo(v: boolean) {
+  demoEnabled = v;
+  emitState();
+}
+export function setUid(_uid: string | null) {}
+export function setName(_name: string | null) {}
+export function setHoldMs(ms: number) {
+  holdMs = Math.max(100, Math.min(5000, Math.round(ms)));
+}
+
+// Dev-only hook for the browser preview / automated UI checks.
+if (import.meta.env.DEV && typeof window !== "undefined") {
+  (window as unknown as { __mock?: Record<string, unknown> }).__mock = {
+    getSnapshot: snapshot,
+    setEdit,
+    setDemo,
+    setHoldMs,
+    pointerHover,
+    pointerDown,
+  };
+}
+
+// Called from DynamicIsland pointer handlers in browser preview mode.
+export function pointerHover(over: boolean) {
+  if (hover === over) return;
+  hover = over;
+  hoverListeners.forEach((cb) => cb(over));
+}
+export function pointerDown(pressed: boolean) {
+  down = pressed;
+}

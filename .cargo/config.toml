@@ -1,0 +1,8 @@
+[target.x86_64-pc-windows-msvc]
+linker = "Z:\\toolchains\\vs-buildtools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+
+[env]
+LIB = "Z:\\toolchains\\vcrt-libs;Z:\\toolchains\\vs-buildtools\\VC\\Tools\\MSVC\\14.44.35207\\lib\\x64;Z:\\toolchains\\winsdk\\Lib\\10.0.28000.0\\um\\x64;Z:\\toolchains\\winsdk\\Lib\\10.0.28000.0\\ucrt\\x64"
+INCLUDE = "Z:\\toolchains\\vs-buildtools\\VC\\Tools\\MSVC\\14.44.35207\\include;Z:\\toolchains\\winsdk\\Include\\10.0.28000.0\\ucrt;Z:\\toolchains\\winsdk\\Include\\10.0.28000.0\\shared;Z:\\toolchains\\winsdk\\Include\\10.0.28000.0\\um;Z:\\toolchains\\winsdk\\Include\\10.0.28000.0\\winrt"
+RC_X64 = "Z:\\toolchains\\winsdk\\bin\\10.0.28000.0\\x64\\rc.exe"
+RC = "Z:\\toolchains\\winsdk\\bin\\10.0.28000.0\\x64\\rc.exe"

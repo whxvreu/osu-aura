@@ -1,0 +1,154 @@
+export interface MapInfo {
+  key: string;
+  folder: string;
+  osuFile: string;
+  artist: string;
+  title: string;
+  creator: string;
+  version: string;
+  ar: number;
+  cs: number;
+  od: number;
+  hp: number;
+  stars: number;
+  previewPp: number;
+  maxCombo: number;
+  lengthMs: number;
+  firstObjMs: number;
+  bpm: number;
+  mods: number;
+  modsStr: string;
+  beatmapId: number;
+  setId: number;
+  bgName: string;
+  hasBg: boolean;
+}
+
+export interface Hits {
+  n300: number;
+  n100: number;
+  n50: number;
+  miss: number;
+  sliderBreaks: number;
+}
+
+export interface PpInfo {
+  live: number;
+  fc: number;
+  delta: number;
+}
+
+export interface Gameplay {
+  active: boolean;
+  paused: boolean;
+  score: number;
+  accuracy: number;
+  combo: number;
+  maxCombo: number;
+  hp: number;
+  hits: Hits;
+  timeMs: number;
+  progress: number;
+  hitErrors: number[];
+  ur: number;
+  pp: PpInfo | null;
+  grade: string;
+}
+
+export interface Player {
+  name: string;
+  avatar: string | null;
+}
+
+export interface Palette {
+  accent: string;
+  accent2: string;
+  tint: string;
+  ink: string;
+  isDark: boolean;
+  bgAvg: string;
+}
+
+export interface Snapshot {
+  connected: boolean;
+  demo: boolean;
+  gameState: string;
+  tick: number;
+  map: MapInfo | null;
+  player: Player;
+  gameplay: Gameplay;
+  resultPp: number | null;
+  palette: Palette;
+  editMode: boolean;
+  message: string | null;
+}
+
+export interface MapMedia {
+  key: string;
+  bgData: string | null;
+  palette: Palette;
+}
+
+export interface PatternStatus {
+  name: string;
+  pattern: string;
+  ok: boolean;
+  addr: string | null;
+}
+
+export interface Diag {
+  processFound: boolean;
+  processName: string | null;
+  pid: number;
+  base: string;
+  size: number;
+  patterns: PatternStatus[];
+  statusRaw: number | null;
+  mode: number | null;
+  notes: string[];
+  osuDir: string | null;
+  demo: boolean;
+}
+
+export interface IslandHoldEvent {
+  phase: "start" | "progress" | "complete" | "cancel";
+  progress: number;
+}
+
+export const DEFAULT_PALETTE: Palette = {
+  accent: "#0A84FF",
+  accent2: "#5E5CE6",
+  tint: "#1C1C1E",
+  ink: "#F5F5F7",
+  isDark: true,
+  bgAvg: "#141418",
+};
+
+export const EMPTY_SNAPSHOT: Snapshot = {
+  connected: false,
+  demo: false,
+  gameState: "offline",
+  tick: 0,
+  map: null,
+  player: { name: "player", avatar: null },
+  gameplay: {
+    active: false,
+    paused: false,
+    score: 0,
+    accuracy: 100,
+    combo: 0,
+    maxCombo: 0,
+    hp: 1,
+    hits: { n300: 0, n100: 0, n50: 0, miss: 0, sliderBreaks: 0 },
+    timeMs: 0,
+    progress: 0,
+    hitErrors: [],
+    ur: 0,
+    pp: null,
+    grade: "-",
+  },
+  resultPp: null,
+  palette: DEFAULT_PALETTE,
+  editMode: false,
+  message: null,
+};

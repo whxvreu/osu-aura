@@ -1,0 +1,128 @@
+mod demo;
+mod hub;
+mod input;
+mod model;
+mod osu;
+mod pp_engine;
+mod theme;
+
+use hub::{apply_edit_mode, set_demo_mode};
+use std::path::PathBuf;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+
+fn toggle_edit(app: &tauri::AppHandle) {
+    let state = app.state::<hub::AppState>();
+    let next = !state.edit_mode.load(std::sync::atomic::Ordering::Relaxed);
+    apply_edit_mode(app, next);
+}
+
+fn toggle_demo(app: &tauri::AppHandle) {
+    let state = app.state::<hub::AppState>();
+    let next = !state.demo_mode.load(std::sync::atomic::Ordering::Relaxed);
+    set_demo_mode(app, next);
+}
+
+fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    let edit = MenuItem::with_id(app, "edit", "Edit layout  (Ctrl+Alt+O)", true, None::<&str>)?;
+    let demo = MenuItem::with_id(app, "demo", "Toggle demo mode", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&edit, &demo, &quit])?;
+    let mut builder = TrayIconBuilder::with_id("main-tray")
+        .menu(&menu)
+        .tooltip("osu! Aura")
+        .show_menu_on_left_click(true)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "edit" => toggle_edit(app),
+            "demo" => toggle_demo(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let _ = tray.app_handle().emit("tray-left-click", ());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let input_ctrl = input::IslandController::new();
+    let ctrl_for_setup = input_ctrl.clone();
+
+    tauri::Builder::default()
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if event.state() == ShortcutState::Pressed
+                        && shortcut.matches(Modifiers::CONTROL | Modifiers::ALT, Code::KeyO)
+                    {
+                        toggle_edit(app);
+                    }
+                })
+                .build(),
+        )
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let config_dir = handle
+                .path()
+                .app_config_dir()
+                .unwrap_or_else(|_| PathBuf::from("."));
+            let _ = std::fs::create_dir_all(&config_dir);
+            let osu_dir = hub::discover_osu_dir();
+            let songs_dir = osu_dir
+                .as_deref()
+                .map(hub::songs_dir_for)
+                .unwrap_or_else(|| PathBuf::from(r"H:\osu!\Songs"));
+
+            app.manage(hub::AppState::new(ctrl_for_setup.clone(), &config_dir, songs_dir));
+
+            if let Some(w) = app.get_webview_window("overlay") {
+                if let Ok(Some(mon)) = w.primary_monitor() {
+                    let size = mon.size();
+                    let pos = mon.position();
+                    let _ = w.set_position(PhysicalPosition::new(pos.x, pos.y));
+                    let _ = w.set_size(PhysicalSize::new(size.width, size.height));
+                }
+                let _ = w.set_ignore_cursor_events(true);
+                let _ = w.set_always_on_top(true);
+            }
+
+            build_tray(app)?;
+
+            let hk = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyO);
+            let _ = app.global_shortcut().register(hk);
+
+            input::spawn(handle.clone(), ctrl_for_setup);
+            input::spawn_overlay_visibility(handle.clone());
+            hub::spawn_state_loop(handle.clone());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            hub::get_snapshot,
+            hub::get_diag,
+            hub::get_media,
+            hub::get_audio,
+            hub::set_island_rect,
+            hub::set_edit_mode,
+            hub::set_demo,
+            hub::set_hold_ms,
+            hub::set_uid,
+            hub::set_name,
+            hub::reload_reader,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
