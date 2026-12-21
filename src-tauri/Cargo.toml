@@ -1,6 +1,6 @@
 [package]
 name = "osu-aura-overlay"
-version = "1.0.0"
+version = "1.0.1"
 description = "Aura — Dynamic Island style overlay widgets for osu!standard"
 authors = ["vibecoddd"]
 edition = "2021"
