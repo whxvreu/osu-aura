@@ -25,6 +25,11 @@ const RU = {
   errPrefix: "Не удалось загрузить чат",
   errNet: "Не удалось связаться с osu! Проверь интернет и попробуй ещё раз.",
   msgErr: "Не удалось загрузить сообщения",
+  sendPh: "Написать сообщение…",
+  sendTitle: "Отправить (Enter)",
+  cannotMessage: "В этот чат нельзя писать сообщения",
+  openProfile: "Открыть профиль",
+  sendErr: "Не удалось отправить",
 };
 
 const EN = {
@@ -49,6 +54,11 @@ const EN = {
   errPrefix: "Could not load chat",
   errNet: "Could not reach osu!. Check your connection and try again.",
   msgErr: "Could not load messages",
+  sendPh: "Write a message…",
+  sendTitle: "Send (Enter)",
+  cannotMessage: "You cannot post messages in this chat",
+  openProfile: "Open profile",
+  sendErr: "Could not send",
 };
 
 function fmtTime(iso: string): string {
@@ -80,7 +90,39 @@ function errorText(raw: string, T: typeof RU): string {
   return raw;
 }
 
-export function OsuChat({ myId }: { myId: number | null }) {
+type TextPart = { text: string; link?: string };
+
+function splitLinks(text: string): TextPart[] {
+  const re = /(https?:\/\/[^\s<>"']+|(?:www\.)?osu\.ppy\.sh\/[^\s<>"']+)/gi;
+  const out: TextPart[] = [];
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) {
+    const rawLink = m[0];
+    const trimmed = rawLink.replace(/[.,;:!?)\]]+$/, "");
+    if (m.index > last) out.push({ text: text.slice(last, m.index) });
+    if (trimmed) {
+      out.push({
+        text: trimmed,
+        link: /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`,
+      });
+    }
+    if (rawLink.length > trimmed.length) out.push({ text: rawLink.slice(trimmed.length) });
+    last = m.index + rawLink.length;
+  }
+  if (last < text.length) out.push({ text: text.slice(last) });
+  return out.filter((p) => p.text.length > 0);
+}
+
+export function OsuChat({
+  myId,
+  onOpenUser,
+  onOpenLink,
+}: {
+  myId: number | null;
+  onOpenUser?: (username: string) => void;
+  onOpenLink?: (url: string) => void;
+}) {
   const lang = useLang();
   const T = dict(lang, RU, EN);
 
@@ -96,6 +138,9 @@ export function OsuChat({ myId }: { myId: number | null }) {
   const [cookieInput, setCookieInput] = useState("");
   const [gateError, setGateError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
 
   const chSeq = useRef(0);
   const msgSeq = useRef(0);
@@ -163,6 +208,8 @@ export function OsuChat({ myId }: { myId: number | null }) {
 
   // Active channel -> load its messages.
   useEffect(() => {
+    setDraft("");
+    setSendError(null);
     if (active == null) {
       setMessages([]);
       return;
@@ -217,6 +264,39 @@ export function OsuChat({ myId }: { myId: number | null }) {
       setSaving(false);
     }
   }, [cookieInput, T]);
+
+  const sendMessage = useCallback(async () => {
+    const text = draft.trim();
+    if (!text || active == null || sending) return;
+    setSending(true);
+    setSendError(null);
+    try {
+      const m = await api.osuChatSend(active, text);
+      setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
+      setDraft("");
+      setChannels((prev) =>
+        prev.map((c) =>
+          c.channelId === active
+            ? {
+                ...c,
+                lastMessageId: Math.max(c.lastMessageId, m.id),
+                lastReadId: Math.max(c.lastReadId, m.id),
+                unread: false,
+              }
+            : c,
+        ),
+      );
+    } catch (e) {
+      const raw = rawErr(e);
+      if (raw.includes("CHAT_LOGIN")) {
+        setLoginNeeded(true);
+      } else {
+        setSendError(`${T.sendErr}: ${errorText(raw, T)}`);
+      }
+    } finally {
+      setSending(false);
+    }
+  }, [draft, active, sending, T]);
 
   const activeChannel = channels.find((c) => c.channelId === active) ?? null;
 
@@ -348,26 +428,51 @@ export function OsuChat({ myId }: { myId: number | null }) {
         {activeChannel ? (
           <>
             <div className="ichat__head">
-              <span className="ichat__ava ichat__ava--sm">
-                {activeChannel.icon ? (
-                  <img src={activeChannel.icon} alt="" draggable={false} />
-                ) : (
-                  <span className="ichat__ava-fallback">
-                    {activeChannel.type === "PM" ? initial(activeChannel.name) : "#"}
+              {activeChannel.type === "PM" && onOpenUser ? (
+                <button
+                  type="button"
+                  className="ichat__head-btn"
+                  title={T.openProfile}
+                  onClick={() => onOpenUser(activeChannel.name)}
+                >
+                  <span className="ichat__ava ichat__ava--sm">
+                    {activeChannel.icon ? (
+                      <img src={activeChannel.icon} alt="" draggable={false} />
+                    ) : (
+                      <span className="ichat__ava-fallback">{initial(activeChannel.name)}</span>
+                    )}
                   </span>
-                )}
-              </span>
-              <span className="ichat__head-text">
-                <span className="ichat__head-name">{channelLabel(activeChannel)}</span>
-                <span className="ichat__head-sub">
-                  {activeChannel.description ||
-                    (activeChannel.type === "PM"
-                      ? T.privateMsg
-                      : activeChannel.type === "public"
-                        ? T.publicChan
-                        : activeChannel.type)}
-                </span>
-              </span>
+                  <span className="ichat__head-text">
+                    <span className="ichat__head-name">{channelLabel(activeChannel)}</span>
+                    <span className="ichat__head-sub">
+                      {activeChannel.description || T.privateMsg}
+                    </span>
+                  </span>
+                </button>
+              ) : (
+                <>
+                  <span className="ichat__ava ichat__ava--sm">
+                    {activeChannel.icon ? (
+                      <img src={activeChannel.icon} alt="" draggable={false} />
+                    ) : (
+                      <span className="ichat__ava-fallback">
+                        {activeChannel.type === "PM" ? initial(activeChannel.name) : "#"}
+                      </span>
+                    )}
+                  </span>
+                  <span className="ichat__head-text">
+                    <span className="ichat__head-name">{channelLabel(activeChannel)}</span>
+                    <span className="ichat__head-sub">
+                      {activeChannel.description ||
+                        (activeChannel.type === "PM"
+                          ? T.privateMsg
+                          : activeChannel.type === "public"
+                            ? T.publicChan
+                            : activeChannel.type)}
+                    </span>
+                  </span>
+                </>
+              )}
             </div>
             <div className="ichat__messages" ref={listRef}>
               {msgLoading && messages.length === 0 && (
@@ -395,25 +500,114 @@ export function OsuChat({ myId }: { myId: number | null }) {
                   key={m.id}
                   className={`ichat__msg ${m.action ? "is-action" : ""} ${myId != null && m.senderId === myId ? "is-me" : ""}`}
                 >
-                  <span className="ichat__msg-ava">
-                    {m.avatarUrl ? (
-                      <img src={m.avatarUrl} alt="" draggable={false} />
-                    ) : (
-                      <span className="ichat__ava-fallback">{initial(m.senderName)}</span>
-                    )}
-                  </span>
+                  {onOpenUser && m.senderName && m.senderName !== "osu!" ? (
+                    <button
+                      type="button"
+                      className="ichat__msg-ava ichat__ava-link"
+                      title={T.openProfile}
+                      onClick={() => onOpenUser(m.senderName)}
+                    >
+                      {m.avatarUrl ? (
+                        <img src={m.avatarUrl} alt="" draggable={false} />
+                      ) : (
+                        <span className="ichat__ava-fallback">{initial(m.senderName)}</span>
+                      )}
+                    </button>
+                  ) : (
+                    <span className="ichat__msg-ava">
+                      {m.avatarUrl ? (
+                        <img src={m.avatarUrl} alt="" draggable={false} />
+                      ) : (
+                        <span className="ichat__ava-fallback">{initial(m.senderName)}</span>
+                      )}
+                    </span>
+                  )}
                   <div className="ichat__msg-body">
                     <div className="ichat__msg-top">
-                      <span className="ichat__msg-name" style={m.colour ? { color: m.colour } : undefined}>
-                        {m.senderName}
-                      </span>
+                      {onOpenUser && m.senderName && m.senderName !== "osu!" ? (
+                        <button
+                          type="button"
+                          className="ichat__msg-name ichat__userlink"
+                          style={m.colour ? { color: m.colour } : undefined}
+                          title={T.openProfile}
+                          onClick={() => onOpenUser(m.senderName)}
+                        >
+                          {m.senderName}
+                        </button>
+                      ) : (
+                        <span className="ichat__msg-name" style={m.colour ? { color: m.colour } : undefined}>
+                          {m.senderName}
+                        </span>
+                      )}
                       <span className="ichat__msg-time">{fmtTime(m.timestamp)}</span>
                     </div>
-                    <div className="ichat__msg-text">{m.action ? `* ${m.content}` : m.content}</div>
+                    <div className="ichat__msg-text">
+                      {m.action ? "* " : ""}
+                      {splitLinks(m.content).map((p, i) =>
+                        p.link && onOpenLink ? (
+                          <a
+                            key={i}
+                            href={p.link}
+                            className="ichat__link"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              onOpenLink(p.link!);
+                            }}
+                          >
+                            {p.text}
+                          </a>
+                        ) : (
+                          <span key={i}>{p.text}</span>
+                        ),
+                      )}
+                    </div>
                   </div>
                 </div>
               ))}
             </div>
+            {sendError && <div className="ichat__senderr">{sendError}</div>}
+            {activeChannel.canMessage ? (
+              <form
+                className="ichat__composer"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void sendMessage();
+                }}
+              >
+                <textarea
+                  className="ichat__input"
+                  value={draft}
+                  rows={1}
+                  maxLength={450}
+                  spellCheck={false}
+                  placeholder={T.sendPh}
+                  onChange={(e) => {
+                    setDraft(e.target.value);
+                    if (sendError) setSendError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      void sendMessage();
+                    }
+                  }}
+                />
+                <button
+                  type="submit"
+                  className="ichat__send"
+                  disabled={sending || !draft.trim()}
+                  title={T.sendTitle}
+                  aria-label={T.sendTitle}
+                >
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M21.5 2.5 11 13" />
+                    <path d="M21.5 2.5 15 21l-4-8-8-4 18.5-6.5Z" />
+                  </svg>
+                </button>
+              </form>
+            ) : (
+              <div className="ichat__cannot">{T.cannotMessage}</div>
+            )}
           </>
         ) : (
           <div className="ichat__empty">{T.pick}</div>

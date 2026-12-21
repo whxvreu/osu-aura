@@ -482,7 +482,7 @@ function OsuIcon({
 }
 
 type Tab = "maps" | "users" | "profile";
-type UsersView = { kind: "search" } | { kind: "profile"; user: string };
+type UsersView = { kind: "search" } | { kind: "profile"; user: string; fromChat?: boolean };
 
 export function MapSearch({ onClose }: { onClose: () => void }) {
   const lang = useLang();
@@ -567,7 +567,58 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
   const rankSeq = useRef(0);
 
   // ---- beatmap page (opened from map cards, profile scores, map leaderboard) ----
-  const [mapView, setMapView] = useState<{ setId: number; beatmapId?: number | null } | null>(null);
+  const [mapView, setMapView] = useState<{
+    setId: number;
+    beatmapId?: number | null;
+    fromChat?: boolean;
+  } | null>(null);
+
+  // Back from a map/profile opened from the chat returns to the chat.
+  const closeMap = () => {
+    const fromChat = mapView?.fromChat ?? false;
+    setMapView(null);
+    if (fromChat) setChatOpen(true);
+  };
+
+  const openChatLink = async (raw: string) => {
+    const url = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    let u: URL | null = null;
+    try {
+      u = new URL(url);
+    } catch {
+      u = null;
+    }
+    if (u && /(^|\.)osu\.ppy\.sh$/i.test(u.hostname)) {
+      const p = u.pathname;
+      const hm = u.hash.match(/\/(\d+)\s*$/);
+      const beatFromHash = hm ? Number(hm[1]) : null;
+      let m = p.match(/^\/beatmapsets\/(\d+)/);
+      if (m) {
+        setChatOpen(false);
+        setMapView({ setId: Number(m[1]), beatmapId: beatFromHash, fromChat: true });
+        return;
+      }
+      m = p.match(/^\/s\/(\d+)/);
+      if (m) {
+        setChatOpen(false);
+        setMapView({ setId: Number(m[1]), fromChat: true });
+        return;
+      }
+      m = p.match(/^\/(?:b|beatmaps)\/(\d+)/);
+      if (m) {
+        const bid = Number(m[1]);
+        try {
+          const info = await api.osuBeatmapLookup(bid);
+          setChatOpen(false);
+          setMapView({ setId: info.setId, beatmapId: bid, fromChat: true });
+          return;
+        } catch {
+          // fall back to the browser below
+        }
+      }
+    }
+    void api.openUrl(url);
+  };
 
   const loggedIn = oauth?.loggedIn ?? false;
   const hasCreds = oauth?.hasCredentials ?? false;
@@ -1603,7 +1654,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
       body = (
         <>
           <div className="imaps__top">
-            <button type="button" className="imaps__backbtn" onClick={() => setMapView(null)}>
+            <button type="button" className="imaps__backbtn" onClick={closeMap}>
               <OsuIcon name="back" size={14} /> {T.back}
             </button>
             <div className="imaps__crumb">{T.crumb}</div>
@@ -1612,7 +1663,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
             key={`${mapView.setId}-${mapView.beatmapId ?? 0}`}
             setId={mapView.setId}
             initialBeatmapId={mapView.beatmapId ?? null}
-            onBack={() => setMapView(null)}
+            onBack={closeMap}
             onOpenUrl={openExternal}
             onOpenUser={(user) => {
               setMapView(null);
@@ -1718,7 +1769,17 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
           </div>
 
           {chatOpen ? (
-            <OsuChat myId={oauth?.userId ?? null} />
+            <OsuChat
+              myId={oauth?.userId ?? null}
+              onOpenUser={(user) => {
+                setMapView(null);
+                setChatOpen(false);
+                setTab("users");
+                setUsersPane("search");
+                setUsersView({ kind: "profile", user, fromChat: true });
+              }}
+              onOpenLink={(url) => void openChatLink(url)}
+            />
           ) : (
             <>
               {tab === "maps" && mapsBody}
@@ -1737,7 +1798,11 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                   }
                   setProfileNonce((n) => n + 1);
                 }}
-                onBack={() => setUsersView({ kind: "search" })}
+                onBack={() => {
+                  const fromChat = usersView.kind === "profile" && usersView.fromChat === true;
+                  setUsersView({ kind: "search" });
+                  if (fromChat) setChatOpen(true);
+                }}
                 onOpenUrl={openExternal}
                 onOpenScore={(s) => {
                   if (s.beatmapsetId != null) {

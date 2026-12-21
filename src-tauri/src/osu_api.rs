@@ -15,6 +15,7 @@ const TOKEN_URL: &str = "https://osu.ppy.sh/oauth/token";
 const API_BASE: &str = "https://osu.ppy.sh/api/v2";
 const OAUTH_SCOPE: &str = "public identify";
 const USER_AGENT: &str = "osu-aura/0.1 (+https://github.com/whxvreu/osu-aura)";
+const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
 
 static AUTH_RUNNING: AtomicBool = AtomicBool::new(false);
 /// Generation of the active callback listener; every new login or credential
@@ -1219,10 +1220,7 @@ fn web_chat_get(cookie: &str, path: &str) -> Result<serde_json::Value, String> {
     let url = format!("https://osu.ppy.sh{path}");
     let resp = agent()
         .get(&url)
-        .set(
-            "User-Agent",
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
-        )
+        .set("User-Agent", BROWSER_UA)
         .set("Accept", "application/json")
         .set("Accept-Language", "ru,en;q=0.9")
         .set("X-Requested-With", "XMLHttpRequest")
@@ -1269,6 +1267,86 @@ fn web_chat_get(cookie: &str, path: &str) -> Result<serde_json::Value, String> {
     }
     serde_json::from_str::<serde_json::Value>(&text)
         .map_err(|e| format!("Чат osu!: разбор ответа ({e})"))
+}
+
+/// Reads the CSRF token of the current website session from the chat page.
+fn chat_csrf_token(cookie: &str) -> Result<String, String> {
+    let resp = agent()
+        .get("https://osu.ppy.sh/community/chat")
+        .set("User-Agent", BROWSER_UA)
+        .set("Accept", "text/html,application/xhtml+xml")
+        .set("Accept-Language", "ru,en;q=0.9")
+        .set("Cookie", &format!("osu_session={cookie}"))
+        .call();
+    let (status, body) = match resp {
+        Ok(r) => {
+            let (st, _, b) = read_body(r)?;
+            (st, b)
+        }
+        Err(ureq::Error::Status(code, r)) => {
+            let (_, _, body) = read_body(r).unwrap_or((code, String::new(), String::new()));
+            (code, body)
+        }
+        Err(e) => return Err(format!("Сеть: {e}")),
+    };
+    if status == 401 || status == 403 {
+        return Err("CHAT_LOGIN".into());
+    }
+    if is_cloudflare_page(&body) {
+        return Err(
+            "osu! чат: Cloudflare не пропустил запрос. Попробуй позже или смени сеть/VPN.".into(),
+        );
+    }
+    let marker = "\"csrf-token\"";
+    let token = (|| {
+        let pos = body.find(marker)?;
+        let tail = &body[pos + marker.len()..];
+        let c0 = tail.find("content=\"")?;
+        let rest = &tail[c0 + 9..];
+        let c1 = rest.find('"')?;
+        Some(rest[..c1].trim().to_string())
+    })();
+    match token {
+        Some(t) if !t.is_empty() => Ok(t),
+        _ => Err("osu! чат: не нашёл CSRF-токен на странице. Открой чат на сайте и попробуй снова.".into()),
+    }
+}
+
+fn web_chat_post(
+    cookie: &str,
+    path: &str,
+    form: &str,
+    retry: bool,
+) -> Result<(u16, String), String> {
+    let csrf = chat_csrf_token(cookie)?;
+    let url = format!("https://osu.ppy.sh{path}");
+    let resp = agent()
+        .post(&url)
+        .set("User-Agent", BROWSER_UA)
+        .set("Accept", "application/json")
+        .set("Accept-Language", "ru,en;q=0.9")
+        .set("X-Requested-With", "XMLHttpRequest")
+        .set("X-CSRF-TOKEN", &csrf)
+        .set("Origin", "https://osu.ppy.sh")
+        .set("Referer", "https://osu.ppy.sh/community/chat")
+        .set("Cookie", &format!("osu_session={cookie}"))
+        .set("Content-Type", "application/x-www-form-urlencoded")
+        .send_string(form);
+    let (status, body) = match resp {
+        Ok(r) => {
+            let (st, _, b) = read_body(r)?;
+            (st, b)
+        }
+        Err(ureq::Error::Status(code, r)) => {
+            let (_, _, body) = read_body(r).unwrap_or((code, String::new(), String::new()));
+            (code, body)
+        }
+        Err(e) => return Err(format!("Сеть: {e}")),
+    };
+    if status == 419 && retry {
+        return web_chat_post(cookie, path, form, false);
+    }
+    Ok((status, body))
 }
 
 fn abs_osu_url(u: Option<&str>) -> Option<String> {
@@ -1395,6 +1473,124 @@ pub async fn osu_chat_messages(app: AppHandle, channel_id: u64) -> Result<serde_
     })
     .await
     .map_err(|e| format!("chat messages task: {e}"))?
+}
+
+/// Sends a message to the given channel via the website chat (same request as
+/// osu! web's own composer). A leading `/me ` is sent as an action message.
+#[tauri::command]
+pub async fn osu_chat_send(
+    state: tauri::State<'_, AppState>,
+    channel_id: u64,
+    message: String,
+) -> Result<serde_json::Value, String> {
+    let cookie = chat_cookie_for(&state).ok_or_else(|| "CHAT_LOGIN".to_string())?;
+    let text = message.trim().to_string();
+    if text.is_empty() {
+        return Err("Пустое сообщение".into());
+    }
+    let (content, action) = if let Some(rest) = text.strip_prefix("/me ") {
+        (rest.trim().to_string(), true)
+    } else {
+        (text, false)
+    };
+    if content.is_empty() {
+        return Err("Пустое сообщение".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let uuid = format!(
+            "aura-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        let form = format!(
+            "message={}&is_action={}&uuid={}",
+            url_encode(&content),
+            if action { "true" } else { "false" },
+            url_encode(&uuid)
+        );
+        let (status, body) = web_chat_post(
+            &cookie,
+            &format!("/community/chat/channels/{channel_id}/messages"),
+            &form,
+            true,
+        )?;
+        if status == 401 || status == 403 || status == 419 {
+            return Err("CHAT_LOGIN".into());
+        }
+        if is_cloudflare_page(&body) {
+            return Err(
+                "osu! чат: Cloudflare не пропустил запрос. Попробуй позже или смени сеть/VPN.".into(),
+            );
+        }
+        let parsed: serde_json::Value =
+            serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+        if status >= 400 {
+            if status == 429 {
+                return Err("Слишком часто — подожди пару секунд и попробуй снова".into());
+            }
+            if status == 422 {
+                let msg = parsed
+                    .get("errors")
+                    .and_then(|e| e.as_object())
+                    .and_then(|o| o.values().next())
+                    .and_then(|v| v.as_array())
+                    .and_then(|a| a.first())
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string())
+                    .or_else(|| {
+                        parsed
+                            .get("message")
+                            .and_then(|x| x.as_str())
+                            .map(|s| s.to_string())
+                    })
+                    .or_else(|| {
+                        parsed
+                            .get("error")
+                            .and_then(|x| x.as_str())
+                            .map(|s| s.to_string())
+                    })
+                    .unwrap_or_else(|| "Сообщение не прошло проверку osu!".into());
+                return Err(msg);
+            }
+            let msg = parsed
+                .get("error")
+                .or_else(|| parsed.get("message"))
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| format!("HTTP {status}"));
+            if msg.to_ascii_lowercase().contains("auth") {
+                return Err("CHAT_LOGIN".into());
+            }
+            return Err(format!("osu! чат: {msg}"));
+        }
+        let wrapped = serde_json::json!({ "messages": [parsed], "users": [] });
+        normalize_web_messages(&wrapped)
+            .into_iter()
+            .next()
+            .ok_or_else(|| "osu! чат: пустой ответ на отправку".to_string())
+    })
+    .await
+    .map_err(|e| format!("chat send task: {e}"))?
+}
+
+/// Resolves a beatmap id (from `/b/{id}` links) to its beatmapset id.
+#[tauri::command]
+pub async fn osu_beatmap_lookup(
+    app: AppHandle,
+    beatmap_id: u64,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let raw = api_get_authed(&app, &format!("{API_BASE}/beatmaps/{beatmap_id}"))?;
+        let set_id = raw
+            .get("beatmapset_id")
+            .and_then(|x| x.as_u64())
+            .ok_or_else(|| "Не удалось определить карту по ссылке".to_string())?;
+        Ok(serde_json::json!({ "setId": set_id, "beatmapId": beatmap_id }))
+    })
+    .await
+    .map_err(|e| format!("beatmap lookup task: {e}"))?
 }
 
 /// Saves the browser's `osu_session` cookie for the website chat.

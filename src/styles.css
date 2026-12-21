@@ -5394,3 +5394,143 @@ input {
   transform: none;
   filter: none;
 }
+
+/* ---------------- osu! chat: links, clickable users, composer ---------------- */
+.ichat__userlink {
+  border: none;
+  padding: 0;
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.ichat__userlink:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ichat__ava-link {
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  transition: box-shadow 0.14s ease;
+}
+
+.ichat__ava-link:hover {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.ichat__head-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ichat__head-btn:hover .ichat__head-name {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ichat__link {
+  color: color-mix(in srgb, var(--accent) 45%, #9ecbff 55%);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.ichat__link:hover {
+  color: #fff;
+}
+
+.ichat__senderr {
+  flex: none;
+  padding: 6px 12px 0;
+  font-size: 11px;
+  color: #ff8f8f;
+  text-align: center;
+}
+
+.ichat__composer {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.ichat__input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  resize: none;
+  padding: 7px 11px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font: 500 12.5px/20px "Inter", system-ui, sans-serif;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ichat__input:focus {
+  border-color: color-mix(in srgb, var(--accent) 62%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.ichat__input::placeholder {
+  color: rgba(255, 255, 255, 0.34);
+}
+
+.ichat__send {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 11px;
+  cursor: pointer;
+  color: #fff;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 88%, white 6%), color-mix(in srgb, var(--accent) 62%, #7c5cff 38%));
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--accent) 32%, transparent);
+  transition: filter 0.14s ease, transform 0.14s ease, opacity 0.14s ease;
+}
+
+.ichat__send:hover:not(:disabled) {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+}
+
+.ichat__send:disabled {
+  opacity: 0.4;
+  cursor: default;
+  transform: none;
+  box-shadow: none;
+}
+
+.ichat__cannot {
+  flex: none;
+  padding: 9px 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.42);
+  text-align: center;
+}

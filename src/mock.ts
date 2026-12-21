@@ -50,7 +50,7 @@ export function chatMessages(channelId: number): ChatMessage[] {
   if (channelId === 1024) {
     return [
       { id: 9150005041, senderId: 15511196, senderName: "AXAXAXAXA", avatarUrl: null, colour: "#FF66AA", content: "скинь карту, которую играл вчера", timestamp: "2026-12-21T16:40:12Z", action: false },
-      { id: 9150005042, senderId: 102, senderName: "vibecoddd", avatarUrl: null, colour: "#8E6BFF", content: "Midnight Circuit — Kurokotei, Insane, 5.87★", timestamp: "2026-12-21T16:41:03Z", action: false },
+      { id: 9150005042, senderId: 102, senderName: "vibecoddd", avatarUrl: null, colour: "#8E6BFF", content: "Midnight Circuit — Kurokotei, Insane, 5.87★ https://osu.ppy.sh/beatmapsets/2620668#osu/5544332", timestamp: "2026-12-21T16:41:03Z", action: false },
       { id: 9150005043, senderId: 102, senderName: "vibecoddd", avatarUrl: null, colour: "#8E6BFF", content: "щас в оверлее скачаю и гляну", timestamp: "2026-12-21T16:41:20Z", action: false },
     ];
   }
