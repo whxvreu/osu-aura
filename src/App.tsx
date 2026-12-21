@@ -714,7 +714,7 @@ export default function App() {
 
   const playing = snapshot.gameplay.active;
   const hasMap = Boolean(snapshot.map);
-  const resultMode = snapshot.resultPp != null;
+  const resultMode = snapshot.result != null;
   const palette = media?.palette ?? snapshot.palette ?? DEFAULT_PALETTE;
   const lightBg = palette.isDark === false;
   const rootStyle = useMemo(

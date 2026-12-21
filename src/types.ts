@@ -69,6 +69,17 @@ export interface Palette {
   bgAvg: string;
 }
 
+export interface ResultInfo {
+  score: number;
+  accuracy: number;
+  combo: number;
+  hits: Hits;
+  pp: number | null;
+  grade: string;
+  mods: number;
+  modsStr: string;
+}
+
 export interface Snapshot {
   connected: boolean;
   demo: boolean;
@@ -77,7 +88,7 @@ export interface Snapshot {
   map: MapInfo | null;
   player: Player;
   gameplay: Gameplay;
-  resultPp: number | null;
+  result: ResultInfo | null;
   palette: Palette;
   editMode: boolean;
   message: string | null;
@@ -147,7 +158,7 @@ export const EMPTY_SNAPSHOT: Snapshot = {
     pp: null,
     grade: "-",
   },
-  resultPp: null,
+  result: null,
   palette: DEFAULT_PALETTE,
   editMode: false,
   message: null,

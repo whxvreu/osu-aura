@@ -65,6 +65,20 @@ pub struct Gameplay {
     pub grade: String,
 }
 
+/// Detailed score shown on the results / replay info screen.
+#[derive(Clone, Serialize, Deserialize, Default, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ResultInfo {
+    pub score: i64,
+    pub accuracy: f64,
+    pub combo: u32,
+    pub hits: Hits,
+    pub pp: Option<f64>,
+    pub grade: String,
+    pub mods: u32,
+    pub mods_str: String,
+}
+
 #[derive(Clone, Serialize, Deserialize, Default, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Player {
@@ -106,8 +120,8 @@ pub struct Snapshot {
     pub map: Option<MapInfo>,
     pub player: Player,
     pub gameplay: Gameplay,
-    /// PP earned by the score on the current result / replay info screen.
-    pub result_pp: Option<f64>,
+    /// Score shown on the results / replay info screen (if any).
+    pub result: Option<ResultInfo>,
     pub palette: Palette,
     pub edit_mode: bool,
     pub message: Option<String>,

@@ -1,9 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import {
-  api,
-  IS_TAURI,
-  mockPointer,
-} from "../api";
+import { api, IS_TAURI, mockPointer } from "../api";
 import { clamp, fmtInt, fmtPp, fmtTime } from "../format";
 import { useApp } from "../store";
 import { Visualizer } from "./Visualizer";
@@ -11,23 +7,64 @@ import { Visualizer } from "./Visualizer";
 const RING_R = 24;
 const RING_C = 2 * Math.PI * RING_R;
 
+// Geometry of the embedded beatmap browser inside the expanded island (CSS px).
+const BROWSER_W = 760;
+const BROWSER_H = 560;
+const BROWSER_PAD = 12;
+const BROWSER_TOP = 58;
+const BROWSER_VW = BROWSER_W - BROWSER_PAD * 2;
+const BROWSER_VH = BROWSER_H - BROWSER_TOP - BROWSER_PAD;
+const DOCK_TOP = 14;
+
+function browserRectCss() {
+  const left = Math.max(0, (window.innerWidth - BROWSER_W) / 2) + BROWSER_PAD;
+  return { x: left, y: DOCK_TOP + BROWSER_TOP, w: BROWSER_VW, h: BROWSER_VH };
+}
+
 export function DynamicIsland() {
   const snapshot = useApp((s) => s.snapshot);
   const editMode = useApp((s) => s.editMode);
   const bgData = useApp((s) =>
     s.snapshot.map ? s.media[s.snapshot.map.key]?.bgData ?? null : null,
   );
-  const resultPp = snapshot.resultPp;
+
+  const map = snapshot.map;
+  const gp = snapshot.gameplay;
+  const result = snapshot.result;
+  const active = gp.active;
+  const resultMode = result != null;
+  const demo = snapshot.demo;
+  const offline = !map && !demo;
 
   const [hover, setHover] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [hold, setHold] = useState(0);
   const [holding, setHolding] = useState(false);
+  const [browserOpen, setBrowserOpen] = useState(false);
   const expandedRef = useRef(expanded);
+  const activeRef = useRef(active);
+  const resultModeRef = useRef(resultMode);
+  const browserOpenRef = useRef(browserOpen);
   const islandRef = useRef<HTMLDivElement>(null);
   const resetTimer = useRef<number | null>(null);
 
   expandedRef.current = expanded;
+  activeRef.current = active;
+  resultModeRef.current = resultMode;
+  browserOpenRef.current = browserOpen;
+
+  const sendBrowserRect = useCallback(() => {
+    const dpr = window.devicePixelRatio || 1;
+    void api.setBrowserRect(browserRectCss(), dpr);
+  }, []);
+
+  const closeBrowserMode = useCallback(() => {
+    setBrowserOpen(false);
+    setExpanded(false);
+    setHolding(false);
+    setHold(0);
+    void api.closeBrowser();
+  }, []);
 
   // Backend-driven hover + hold gesture (Tauri mode) / mock events (browser preview).
   useEffect(() => {
@@ -44,9 +81,11 @@ export function DynamicIsland() {
       api.onIslandHover((over) => {
         setHover(over);
         if (!over) {
-          setExpanded(false);
           setHolding(false);
           setHold(0);
+          // The beatmap browser stays open until the user clicks outside of it.
+          if (browserOpenRef.current) return;
+          setExpanded(false);
         }
       }),
     );
@@ -63,6 +102,12 @@ export function DynamicIsland() {
           setHolding(false);
           setHold(1);
           setExpanded(true);
+          if (!activeRef.current && !resultModeRef.current) {
+            // Menu / song select: open the beatmap browser inside the island.
+            setBrowserOpen(true);
+            sendBrowserRect();
+            void api.openBrowser().then(() => sendBrowserRect());
+          }
           if (resetTimer.current) window.clearTimeout(resetTimer.current);
           resetTimer.current = window.setTimeout(() => setHold(0), 520);
         } else {
@@ -71,22 +116,56 @@ export function DynamicIsland() {
         }
       }),
     );
+    add(
+      api.onBrowserClose(() => {
+        setBrowserOpen(false);
+        setExpanded(false);
+        setHolding(false);
+        setHold(0);
+        void api.closeBrowser();
+      }),
+    );
 
     return () => {
       alive = false;
       offs.forEach((fn) => fn());
       if (resetTimer.current) window.clearTimeout(resetTimer.current);
     };
-  }, []);
+  }, [sendBrowserRect]);
 
-  // Leaving edit mode (or entering it) collapses the island.
+  // Entering edit mode collapses the island (and closes the browser).
   useEffect(() => {
     if (editMode) {
       setExpanded(false);
       setHold(0);
       setHolding(false);
+      if (browserOpenRef.current) closeBrowserMode();
     }
-  }, [editMode]);
+  }, [editMode, closeBrowserMode]);
+
+  // Leaving result/playing modes collapses a stale stats panel.
+  useEffect(() => {
+    if (expanded && !browserOpen && !active && !resultMode) {
+      setExpanded(false);
+      setHold(0);
+      setHolding(false);
+    }
+  }, [expanded, browserOpen, active, resultMode]);
+
+  // Keep the embedded browser window aligned with the island while it is open.
+  useEffect(() => {
+    if (!browserOpen) return;
+    const send = () => sendBrowserRect();
+    send();
+    const t1 = window.setTimeout(send, 90);
+    const t2 = window.setTimeout(send, 360);
+    window.addEventListener("resize", send);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.removeEventListener("resize", send);
+    };
+  }, [browserOpen, sendBrowserRect]);
 
   // Browser preview: drive the same events from DOM pointer handlers.
   useEffect(() => {
@@ -138,39 +217,45 @@ export function DynamicIsland() {
     };
   }, [report]);
 
-  const map = snapshot.map;
-  const gp = snapshot.gameplay;
   const hits = gp.hits;
   const pp = gp.pp;
-  const total = hits.n300 + hits.n100 + hits.n50 + hits.miss;
-  const active = gp.active;
-  const demo = snapshot.demo;
-  const offline = !map && !demo;
+  const isResult = resultMode && result != null;
+  const dispHits = isResult ? result.hits : hits;
+  const total = dispHits.n300 + dispHits.n100 + dispHits.n50 + dispHits.miss;
+  const dispAcc = isResult ? result.accuracy : gp.accuracy;
+  const rawGrade = isResult ? result.grade : gp.grade;
+  const grade = rawGrade && rawGrade !== "-" ? rawGrade : "–";
+  const accText = total > 0 ? `${dispAcc.toFixed(2)}%` : "—";
+  const dispScore = isResult ? result.score : gp.score;
+  const dispCombo = isResult ? result.combo : gp.combo;
+  const ppMain = isResult ? fmtPp(result.pp) : fmtPp(pp?.live);
+  const ppSub = isResult ? `Map PP ${fmtPp(map?.previewPp)}` : `FC ${fmtPp(pp?.fc)}pp`;
+  const delta = pp?.delta ?? 0;
+  const progress = clamp(gp.progress, 0, 1);
+  const totalMs = map?.lengthMs ?? 0;
+  const elapsedMs = clamp(gp.timeMs, 0, totalMs || gp.timeMs);
 
-  const title = map?.title?.trim()
+  const defaultTitle = map?.title?.trim()
     ? map.title
     : offline
       ? "osu! не запущен"
       : demo
         ? "Демо-режим"
         : "osu!standard";
-  const subtitle = map
+  const defaultSubtitle = map
     ? `${map.artist} · ${map.version}`
     : offline
       ? "Ctrl+Alt+O — настройки и демо"
       : demo
         ? "Синтетическое демо · реальные карты"
         : "Нет данных карты";
+  const title = browserOpen ? "Библиотека карт" : defaultTitle;
+  const subtitle = browserOpen
+    ? "osu.ppy.sh/beatmapsets · клик вне окна браузера закроет"
+    : defaultSubtitle;
 
-  const modsLabel = map && map.modsStr && map.modsStr !== "NM" ? map.modsStr : null;
-  const accText = total > 0 ? `${gp.accuracy.toFixed(2)}%` : "—";
-  const grade = gp.grade && gp.grade !== "-" ? gp.grade : "–";
-  const ppLive = fmtPp(pp?.live);
-  const ppFc = fmtPp(pp?.fc);
-  const delta = pp?.delta ?? 0;
-  const progress = clamp(gp.progress, 0, 1);
-  const totalMs = map?.lengthMs ?? 0;
-  const elapsedMs = clamp(gp.timeMs, 0, totalMs || gp.timeMs);
+  const modsLabel =
+    !browserOpen && map && map.modsStr && map.modsStr !== "NM" ? map.modsStr : null;
 
   return (
     <div className="island-dock">
@@ -179,6 +264,7 @@ export function DynamicIsland() {
         className={[
           "island",
           expanded ? "island--expanded" : "",
+          browserOpen ? "island--browser" : "",
           hover ? "island--hover" : "",
           holding ? "island--holding" : "",
           active ? "island--playing" : "",
@@ -220,7 +306,7 @@ export function DynamicIsland() {
             <div className="island__subtitle">
               <span className="island__subtitle-text">{subtitle}</span>
               {modsLabel && <span className="pill island__mods">{modsLabel}</span>}
-              {demo && <span className="pill island__demo-pill">DEMO</span>}
+              {demo && !browserOpen && <span className="pill island__demo-pill">DEMO</span>}
             </div>
           </div>
           <Visualizer
@@ -231,87 +317,110 @@ export function DynamicIsland() {
           />
         </div>
 
-        <div className="island__details" aria-hidden={!expanded}>
-          <div className="island__stats">
-            <div className="istat">
-              <div className="istat__label">
-                ACCURACY
-                <span className="istat__grade">{grade}</span>
+        {!browserOpen && (
+          <div className="island__details" aria-hidden={!expanded}>
+            <div className="island__stats">
+              <div className="istat">
+                <div className="istat__label">
+                  ACCURACY
+                  <span className="istat__grade">{grade}</span>
+                </div>
+                <div className="istat__value">{accText}</div>
+                <div className="istat__sub">
+                  {total > 0
+                    ? `${fmtInt(dispHits.n300)} / ${fmtInt(dispHits.n100)} / ${fmtInt(dispHits.n50)}`
+                    : "no hits yet"}
+                </div>
               </div>
-              <div className="istat__value">{accText}</div>
-              <div className="istat__sub">
-                {total > 0 ? `${fmtInt(hits.n300)} / ${fmtInt(hits.n100)} / ${fmtInt(hits.n50)}` : "no hits yet"}
+
+              <div className="istat">
+                <div className="istat__label">SCORE</div>
+                <div className="istat__value istat__value--score">{fmtInt(dispScore)}</div>
+                <div className="istat__sub">
+                  {map ? `${map.stars.toFixed(2)}★ · ${Math.round(map.bpm)} BPM` : "—"}
+                </div>
+              </div>
+
+              <div className="istat">
+                <div className="istat__label">
+                  {isResult ? "PP ЗА СКОР" : "LIVE PP"}
+                  {!isResult && delta !== 0 && (
+                    <span className={`istat__delta ${delta > 0 ? "is-up" : "is-down"}`}>
+                      {delta > 0 ? "+" : ""}
+                      {delta.toFixed(1)}
+                    </span>
+                  )}
+                </div>
+                <div className="istat__value istat__value--pp">
+                  {ppMain}
+                  <span className="istat__unit">pp</span>
+                </div>
+                <div className="istat__sub">{ppSub}</div>
+              </div>
+
+              <div className="istat">
+                <div className="istat__label">COMBO</div>
+                <div className="istat__value">
+                  {fmtInt(dispCombo)}
+                  <span className="istat__unit">x</span>
+                </div>
+                <div className="istat__sub">
+                  {isResult
+                    ? map
+                      ? `map ${fmtInt(map.maxCombo)}x`
+                      : "max combo"
+                    : `max ${fmtInt(gp.maxCombo)}x${map ? ` · map ${fmtInt(map.maxCombo)}x` : ""}`}
+                </div>
               </div>
             </div>
 
-            <div className="istat">
-              <div className="istat__label">SCORE</div>
-              <div className="istat__value istat__value--score">{fmtInt(gp.score)}</div>
-              <div className="istat__sub">
-                {map ? `${map.stars.toFixed(2)}★ · ${Math.round(map.bpm)} BPM` : "—"}
+            <div className="island__bottom">
+              <div className="ihits">
+                <div className="ihit ihit--300">
+                  <span>300</span>
+                  <b>{fmtInt(dispHits.n300)}</b>
+                </div>
+                <div className="ihit ihit--100">
+                  <span>100</span>
+                  <b>{fmtInt(dispHits.n100)}</b>
+                </div>
+                <div className="ihit ihit--50">
+                  <span>50</span>
+                  <b>{fmtInt(dispHits.n50)}</b>
+                </div>
+                <div className="ihit ihit--miss">
+                  <span>✕</span>
+                  <b>{fmtInt(dispHits.miss)}</b>
+                </div>
               </div>
-            </div>
-
-            <div className="istat">
-              <div className="istat__label">
-                LIVE PP
-                {delta !== 0 && (
-                  <span className={`istat__delta ${delta > 0 ? "is-up" : "is-down"}`}>
-                    {delta > 0 ? "+" : ""}
-                    {delta.toFixed(1)}
-                  </span>
-                )}
-              </div>
-              <div className="istat__value istat__value--pp">
-                {ppLive}
-                <span className="istat__unit">pp</span>
-              </div>
-              <div className="istat__sub">FC {ppFc}pp</div>
-            </div>
-
-            <div className="istat">
-              <div className="istat__label">COMBO</div>
-              <div className="istat__value">
-                {fmtInt(gp.combo)}
-                <span className="istat__unit">x</span>
-              </div>
-              <div className="istat__sub">
-                max {fmtInt(gp.maxCombo)}x{map ? ` · map ${fmtInt(map.maxCombo)}x` : ""}
-              </div>
+              {isResult ? (
+                <div className="iprogress iresult">
+                  <div className="iprogress__times">
+                    <span>{result.modsStr && result.modsStr !== "NM" ? result.modsStr : "NM"}</span>
+                    <span className="iprogress__pct">
+                      {map ? `${map.stars.toFixed(2)}★` : ""}
+                    </span>
+                  </div>
+                  <div className="iresult__badge">
+                    <i className="iresult__ring" aria-hidden="true" />
+                    +{fmtPp(result.pp)} pp
+                  </div>
+                </div>
+              ) : (
+                <div className="iprogress">
+                  <div className="iprogress__times">
+                    <span>{fmtTime(elapsedMs)}</span>
+                    <span className="iprogress__pct">{Math.round(progress * 100)}%</span>
+                    <span>{fmtTime(totalMs)}</span>
+                  </div>
+                  <div className="ibar">
+                    <div className="ibar__fill" style={{ width: `${progress * 100}%` }} />
+                  </div>
+                </div>
+              )}
             </div>
           </div>
-
-          <div className="island__bottom">
-            <div className="ihits">
-              <div className="ihit ihit--300">
-                <span>300</span>
-                <b>{fmtInt(hits.n300)}</b>
-              </div>
-              <div className="ihit ihit--100">
-                <span>100</span>
-                <b>{fmtInt(hits.n100)}</b>
-              </div>
-              <div className="ihit ihit--50">
-                <span>50</span>
-                <b>{fmtInt(hits.n50)}</b>
-              </div>
-              <div className="ihit ihit--miss">
-                <span>✕</span>
-                <b>{fmtInt(hits.miss)}</b>
-              </div>
-            </div>
-            <div className="iprogress">
-              <div className="iprogress__times">
-                <span>{fmtTime(elapsedMs)}</span>
-                <span className="iprogress__pct">{Math.round(progress * 100)}%</span>
-                <span>{fmtTime(totalMs)}</span>
-              </div>
-              <div className="ibar">
-                <div className="ibar__fill" style={{ width: `${progress * 100}%` }} />
-              </div>
-            </div>
-          </div>
-        </div>
+        )}
 
         <div
           className={`island__hold ${hold > 0 || (!expanded && (hover || holding)) ? "is-visible" : ""}`}
@@ -322,7 +431,8 @@ export function DynamicIsland() {
       </div>
 
       {/* Detached side circle (split island): map progress while playing, or
-          the PP earned by the score on a results / replay info screen. */}
+          the PP earned by the score on a results / replay info screen (it merges
+          into the expanded island and is hidden while the panel is open). */}
       {!expanded && active && (
         <div className="island-side island-side--progress" aria-hidden="true">
           <svg viewBox="0 0 56 56">
@@ -340,13 +450,13 @@ export function DynamicIsland() {
           <span className="island-side__pct">{Math.round(progress * 100)}%</span>
         </div>
       )}
-      {!active && resultPp != null && (
+      {!expanded && !active && isResult && (
         <div
           className="island-side island-side--pp"
-          title={`PP за этот скор: ${fmtPp(resultPp)} pp`}
+          title={`PP за этот скор: ${fmtPp(result.pp)} pp`}
         >
           <span className="island-side__label">PP</span>
-          <span className="island-side__value">{fmtPp(resultPp)}</span>
+          <span className="island-side__value">{fmtPp(result.pp)}</span>
         </div>
       )}
     </div>

@@ -71,6 +71,38 @@ export async function setHoldMs(ms: number): Promise<void> {
   }
 }
 
+export async function openBrowser(): Promise<void> {
+  if (!IS_TAURI) return;
+  try {
+    await invoke("open_browser");
+  } catch {
+    // ignored
+  }
+}
+
+export async function closeBrowser(): Promise<void> {
+  if (!IS_TAURI) return;
+  try {
+    await invoke("close_browser");
+  } catch {
+    // ignored
+  }
+}
+
+export async function setBrowserRect(rect: CssRect, dpr: number): Promise<void> {
+  if (!IS_TAURI) return;
+  try {
+    await invoke("set_browser_rect", { rect, dpr });
+  } catch {
+    // ignored
+  }
+}
+
+export async function onBrowserClose(cb: () => void): Promise<Unsub> {
+  if (!IS_TAURI) return () => {};
+  return listenTauri<null>("browser-close", () => cb());
+}
+
 export async function setUid(uid: string | null): Promise<number | null> {
   if (!IS_TAURI) {
     mock.setUid(uid);
@@ -132,6 +164,10 @@ export const api = {
   setEditMode,
   setDemo,
   setHoldMs,
+  openBrowser,
+  closeBrowser,
+  setBrowserRect,
+  onBrowserClose,
   setUid,
   setName,
   reportIslandRect,

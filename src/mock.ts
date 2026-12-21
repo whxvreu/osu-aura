@@ -251,7 +251,7 @@ function simulate(now: number): Snapshot {
     map: { ...map, mods },
     player: { name: "vibecoddd", avatar: avatarData },
     gameplay,
-    resultPp: null,
+    result: null,
     palette,
     editMode,
     message: null,

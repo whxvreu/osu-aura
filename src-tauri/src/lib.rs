@@ -1,3 +1,4 @@
+mod browser;
 mod demo;
 mod hub;
 mod input;
@@ -119,6 +120,9 @@ pub fn run() {
             hub::set_edit_mode,
             hub::set_demo,
             hub::set_hold_ms,
+            browser::open_browser,
+            browser::close_browser,
+            browser::set_browser_rect,
             hub::set_uid,
             hub::set_name,
             hub::reload_reader,

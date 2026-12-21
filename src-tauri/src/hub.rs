@@ -1,6 +1,8 @@
 use crate::demo::Demo;
 use crate::input::IslandController;
-use crate::model::{Diag, Gameplay, Hits, MapInfo, MapMedia, Palette, Player, Snapshot};
+use crate::model::{
+    Diag, Gameplay, Hits, MapInfo, MapMedia, Palette, Player, ResultInfo, Snapshot,
+};
 use crate::osu::reader::{OsuReader, RawMap};
 use crate::pp_engine::{
     build_map_info, mods_to_string, parse_osu_meta, OsuMeta, PpEngine,
@@ -969,7 +971,7 @@ pub fn spawn_state_loop(app: AppHandle) {
                             }
                         }
 
-                        // Results / replay-info screen: compute the PP the shown score earned.
+                        // Results / replay-info screen: detailed score stats + PP it earned.
                         if raw_state.status == 7 && snap.map.is_some() {
                             if let Some(r) = &raw_state.result {
                                 if r.mode >= 0 && r.mode <= 3 {
@@ -980,12 +982,25 @@ pub fn spawn_state_loop(app: AppHandle) {
                                         miss: r.hit_miss.max(0) as u32,
                                         slider_breaks: 0,
                                     };
+                                    let accuracy = calc_accuracy(&hits);
+                                    let combo = r.max_combo.max(0) as u32;
+                                    let score = r.score.max(0);
                                     let pp = state.pp.lock().unwrap().result_pp(
                                         &hits,
-                                        r.max_combo.max(0) as u32,
-                                        r.score.max(0) as u32,
+                                        combo,
+                                        score as u32,
                                     );
-                                    snap.result_pp = pp;
+                                    let grade = calc_grade(&hits, accuracy);
+                                    snap.result = Some(ResultInfo {
+                                        score: score as i64,
+                                        accuracy,
+                                        combo,
+                                        hits,
+                                        pp,
+                                        grade,
+                                        mods: r.mods,
+                                        mods_str: mods_to_string(r.mods),
+                                    });
                                 }
                             }
                         }
