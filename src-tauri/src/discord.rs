@@ -10,6 +10,8 @@ use tauri::{AppHandle, Emitter, Manager};
 
 /// Default Discord application (Rich Presence only; the ID is not a secret).
 pub const DEFAULT_DISCORD_APP_ID: &str = "1584567020026859583";
+/// Public fallback image for the activity when no beatmap cover is available.
+const LOGO_URL: &str = "https://raw.githubusercontent.com/whxvreu/osu-aura/main/assets/aura-logo.png";
 const SEND_INTERVAL: Duration = Duration::from_millis(4200);
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(4000);
 
@@ -189,6 +191,14 @@ struct Built {
     activity: serde_json::Value,
 }
 
+fn cover_for(set_id: i32) -> String {
+    if set_id > 0 {
+        format!("https://assets.ppy.sh/beatmaps/{set_id}/covers/cover.jpg")
+    } else {
+        LOGO_URL.to_string()
+    }
+}
+
 fn build_activity(snap: &Snapshot) -> Option<Built> {
     if !snap.connected && !snap.demo {
         return None;
@@ -214,7 +224,7 @@ fn build_activity(snap: &Snapshot) -> Option<Built> {
         (
             details,
             state,
-            None,
+            Some(cover_for(m.set_id)),
             Some(format!("{:.2}★ · {:.0} BPM", m.stars, m.bpm)),
             None,
         )
@@ -245,7 +255,7 @@ fn build_activity(snap: &Snapshot) -> Option<Built> {
         (
             details,
             state,
-            None,
+            Some(cover_for(m.set_id)),
             Some(format!("{:.2}★ · {:.0} BPM", m.stars, m.bpm)),
             ts,
         )
@@ -262,7 +272,7 @@ fn build_activity(snap: &Snapshot) -> Option<Built> {
         (
             details,
             state,
-            None,
+            Some(cover_for(m.set_id)),
             Some(format!("{:.2}★ · {:.0} BPM", m.stars, m.bpm)),
             None,
         )
@@ -270,8 +280,8 @@ fn build_activity(snap: &Snapshot) -> Option<Built> {
         (
             "В главном меню osu!".to_string(),
             "Aura · оверлей osu!standard".to_string(),
-            None,
-            None,
+            Some(LOGO_URL.to_string()),
+            Some("osu! Aura".to_string()),
             None,
         )
     };
@@ -284,14 +294,21 @@ fn build_activity(snap: &Snapshot) -> Option<Built> {
         large_text.as_deref().unwrap_or(""),
     );
 
-    // The large image is Discord's fallback: the application icon (upload the
-    // generated Aura logo to the Discord app as its App Icon).
-    let _ = (&cover, &large_text);
-
+    // Discord's RPC handler resolves `http(s)://` image URLs itself through the
+    // logged-in client (external-assets) before publishing the activity, so the
+    // beatmap cover / Aura logo appear without uploading any assets manually.
     let mut activity = serde_json::Map::new();
     activity.insert("details".into(), serde_json::Value::String(details));
     activity.insert("state".into(), serde_json::Value::String(state));
     activity.insert("instance".into(), serde_json::Value::Bool(false));
+    if let Some(c) = cover {
+        let mut assets = serde_json::Map::new();
+        assets.insert("large_image".into(), serde_json::Value::String(c));
+        if let Some(t) = large_text {
+            assets.insert("large_text".into(), serde_json::Value::String(t));
+        }
+        activity.insert("assets".into(), serde_json::Value::Object(assets));
+    }
     if let Some((start, end)) = timestamps {
         activity.insert(
             "timestamps".into(),
