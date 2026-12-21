@@ -177,18 +177,6 @@ fn truncate(s: &str, max: usize) -> String {
     }
 }
 
-fn url_encode(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
 fn cover_url(set_id: i32) -> Option<String> {
     if set_id > 0 {
         Some(format!(
@@ -308,11 +296,17 @@ fn build_activity(snap: &Snapshot) -> Option<Built> {
 
     let mut assets = serde_json::Map::new();
     if let Some(c) = &cover {
-        // Discord external image proxy format.
-        assets.insert(
-            "large_image".into(),
-            serde_json::Value::String(format!("mp:external/{}", url_encode(c))),
-        );
+        // Discord's client resolves `mp:<path>` via `new URL(path, mediaProxy)`.
+        // Passing a protocol-relative path (`mp://host/path`) makes it load the
+        // image directly from the host (works for any https image, no signing).
+        let key = if let Some(rest) = c.strip_prefix("https:") {
+            format!("mp:{rest}")
+        } else if let Some(rest) = c.strip_prefix("http:") {
+            format!("mp:{rest}")
+        } else {
+            format!("mp://{c}")
+        };
+        assets.insert("large_image".into(), serde_json::Value::String(key));
         if let Some(t) = &large_text {
             assets.insert("large_text".into(), serde_json::Value::String(t.clone()));
         }

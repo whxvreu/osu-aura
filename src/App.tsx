@@ -468,6 +468,7 @@ function EditBar({
   const renameProfile = useLayout((s) => s.renameProfile);
   const deleteProfile = useLayout((s) => s.deleteProfile);
   const [profOpen, setProfOpen] = useState(false);
+  const [setOpen, setSetOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
@@ -517,6 +518,7 @@ function EditBar({
     if (!editMode) {
       setLibOpen(false);
       setProfOpen(false);
+      setSetOpen(false);
       setRenaming(null);
     }
   }, [editMode]);
@@ -572,55 +574,13 @@ function EditBar({
           label={`Сетка ${GRID}px`}
         />
         <Toggle checked={glow} onChange={setGlow} label="Свечение" />
-        <label
-          className="ebar__slider"
-          title="Сколько держать ЛКМ на динамическом острове, чтобы он раскрылся"
-        >
-          <span className="ebar__slider-label">Остров</span>
-          <input
-            type="range"
-            min={0.3}
-            max={2}
-            step={0.1}
-            value={holdMs / 1000}
-            onChange={(e) => setHoldMs(Math.round(Number(e.target.value) * 1000))}
-            aria-label="Время удержания для раскрытия острова"
-          />
-          <span className="ebar__slider-val">{(holdMs / 1000).toFixed(1)} с</span>
-        </label>
-        <label
-          className="ebar__slider ebar__slider--panel"
-          title="Размер панели поиска карт (ширина × высота)"
-        >
-          <span className="ebar__slider-label">Панель</span>
-          <input
-            type="range"
-            min={560}
-            max={1280}
-            step={20}
-            value={panelW}
-            onChange={(e) => setPanelSize(Number(e.target.value), panelH)}
-            aria-label="Ширина панели поиска"
-          />
-          <input
-            type="range"
-            min={400}
-            max={960}
-            step={20}
-            value={panelH}
-            onChange={(e) => setPanelSize(panelW, Number(e.target.value))}
-            aria-label="Высота панели поиска"
-          />
-          <span className="ebar__slider-val ebar__slider-val--size">
-            {panelW}×{panelH}
-          </span>
-        </label>
         <button
           type="button"
           className={`ebar__btn ${libOpen ? "is-on" : ""}`}
           onClick={() => {
             setLibOpen((v) => !v);
             setProfOpen(false);
+            setSetOpen(false);
           }}
           aria-expanded={libOpen}
         >
@@ -632,10 +592,23 @@ function EditBar({
           onClick={() => {
             setProfOpen((v) => !v);
             setLibOpen(false);
+            setSetOpen(false);
           }}
           aria-expanded={profOpen}
         >
           Профили
+        </button>
+        <button
+          type="button"
+          className={`ebar__btn ${setOpen ? "is-on" : ""}`}
+          onClick={() => {
+            setSetOpen((v) => !v);
+            setLibOpen(false);
+            setProfOpen(false);
+          }}
+          aria-expanded={setOpen}
+        >
+          Настройки
         </button>
         <button
           type="button"
@@ -654,69 +627,6 @@ function EditBar({
         </button>
       </div>
 
-      <div className="ebar__group">
-        <Toggle
-          checked={discord?.enabled ?? true}
-          onChange={(v) => void applyDiscord({ enabled: v })}
-          label="Discord RP"
-        />
-        <Toggle
-          checked={discord?.suppressOsuRp ?? true}
-          onChange={(v) => void applyDiscord({ suppressOsuRp: v })}
-          label="Убрать активность osu!"
-        />
-      </div>
-
-      <div className="ebar__group ebar__group--inputs">
-        <label className="ebar__field">
-          <span>osu! UID</span>
-          <input
-            value={uid}
-            onChange={(e) => setUid(e.target.value.replace(/[^0-9]/g, ""))}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void applyUid();
-            }}
-            onBlur={() => {
-              if (uid.trim().length > 0) void applyUid();
-            }}
-            placeholder="напр. 2"
-            inputMode="numeric"
-            spellCheck={false}
-          />
-        </label>
-        <label className="ebar__field">
-          <span>Ник</span>
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void applyName();
-            }}
-            placeholder="из osu!"
-            spellCheck={false}
-          />
-        </label>
-        <label
-          className="ebar__field ebar__field--wide"
-          title="Application ID из discord.com/developers/applications (Rich Presence)"
-        >
-          <span>Discord ID</span>
-          <input
-            value={discordId}
-            onChange={(e) => setDiscordId(e.target.value.replace(/[^0-9]/g, ""))}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void applyDiscordId();
-            }}
-            onBlur={() => {
-              if (discordId.trim() !== (discord?.appId ?? "")) void applyDiscordId();
-            }}
-            placeholder="1584567020026859583"
-            inputMode="numeric"
-            spellCheck={false}
-          />
-        </label>
-      </div>
-
       {saved && <div className="ebar__saved">{saved}</div>}
 
       <button
@@ -727,6 +637,143 @@ function EditBar({
         Готово
       </button>
     </div>
+    {setOpen && (
+      <div className="wlib setp">
+        <div className="wlib__head">
+          <div>
+            <div className="wlib__title">Настройки</div>
+            <div className="wlib__sub">
+              Остров и панель поиска, Discord Rich Presence и профиль игрока osu!.
+            </div>
+          </div>
+        </div>
+        <div className="setp__grid">
+          <section className="setp__card">
+            <div className="setp__card-title">Остров и панель поиска</div>
+            <label
+              className="setp__row"
+              title="Сколько держать ЛКМ на динамическом острове, чтобы он раскрылся"
+            >
+              <span className="setp__label">Удержание острова</span>
+              <input
+                type="range"
+                min={0.3}
+                max={2}
+                step={0.1}
+                value={holdMs / 1000}
+                onChange={(e) => setHoldMs(Math.round(Number(e.target.value) * 1000))}
+                aria-label="Время удержания для раскрытия острова"
+              />
+              <span className="setp__val">{(holdMs / 1000).toFixed(1)} с</span>
+            </label>
+            <label className="setp__row" title="Ширина панели поиска карт">
+              <span className="setp__label">Ширина панели</span>
+              <input
+                type="range"
+                min={560}
+                max={1280}
+                step={20}
+                value={panelW}
+                onChange={(e) => setPanelSize(Number(e.target.value), panelH)}
+                aria-label="Ширина панели поиска"
+              />
+              <span className="setp__val">{panelW} px</span>
+            </label>
+            <label className="setp__row" title="Высота панели поиска карт">
+              <span className="setp__label">Высота панели</span>
+              <input
+                type="range"
+                min={400}
+                max={960}
+                step={20}
+                value={panelH}
+                onChange={(e) => setPanelSize(panelW, Number(e.target.value))}
+                aria-label="Высота панели поиска"
+              />
+              <span className="setp__val">{panelH} px</span>
+            </label>
+          </section>
+
+          <section className="setp__card">
+            <div className="setp__card-title">Discord Rich Presence</div>
+            <div className="setp__toggles">
+              <Toggle
+                checked={discord?.enabled ?? true}
+                onChange={(v) => void applyDiscord({ enabled: v })}
+                label="Discord RP"
+              />
+              <Toggle
+                checked={discord?.suppressOsuRp ?? true}
+                onChange={(v) => void applyDiscord({ suppressOsuRp: v })}
+                label="Убрать активность osu!"
+              />
+            </div>
+            <label className="setp__field">
+              <span>Discord Application ID</span>
+              <input
+                value={discordId}
+                onChange={(e) => setDiscordId(e.target.value.replace(/[^0-9]/g, ""))}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void applyDiscordId();
+                }}
+                onBlur={() => {
+                  if (discordId.trim() !== (discord?.appId ?? "")) void applyDiscordId();
+                }}
+                placeholder="1584567020026859583"
+                inputMode="numeric"
+                spellCheck={false}
+              />
+            </label>
+            <div className="setp__hint">
+              ID приложения из discord.com/developers/applications (Rich Presence). Если ID пустой,
+              используется встроенный. «Убрать активность osu!» выключает DiscordRichPresence в
+              конфиге osu! — применится после выхода игры.
+            </div>
+          </section>
+
+          <section className="setp__card">
+            <div className="setp__card-title">Профиль osu!</div>
+            <div className="setp__fields">
+              <label className="setp__field">
+                <span>osu! UID</span>
+                <input
+                  value={uid}
+                  onChange={(e) => setUid(e.target.value.replace(/[^0-9]/g, ""))}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void applyUid();
+                  }}
+                  onBlur={() => {
+                    if (uid.trim().length > 0) void applyUid();
+                  }}
+                  placeholder="напр. 2"
+                  inputMode="numeric"
+                  spellCheck={false}
+                />
+              </label>
+              <label className="setp__field">
+                <span>Ник</span>
+                <input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void applyName();
+                  }}
+                  onBlur={() => {
+                    if (name.trim().length > 0) void applyName();
+                  }}
+                  placeholder="из osu!"
+                  spellCheck={false}
+                />
+              </label>
+            </div>
+            <div className="setp__hint">
+              Аватар и имя игрока. Если UID пуст, он определяется автоматически по нику из
+              osu!.&lt;user&gt;.cfg.
+            </div>
+          </section>
+        </div>
+      </div>
+    )}
     {libOpen && (
       <div className="wlib">
         <div className="wlib__head">
