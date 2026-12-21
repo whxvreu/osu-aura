@@ -1,5 +1,7 @@
 import {
   DEFAULT_PALETTE,
+  type ChatChannel,
+  type ChatMessage,
   type Diag,
   type Gameplay,
   type Hits,
@@ -20,6 +22,40 @@ import {
 } from "./types";
 
 // Browser-only demo backend so the UI can be previewed without Tauri.
+
+export function chatChannels(): ChatChannel[] {
+  return [
+    { channelId: 1024, name: "vibecoddd", description: "", icon: null, type: "PM", lastMessageId: 9150005052, lastReadId: 9150005051, unread: true, canMessage: true },
+    { channelId: 5, name: "#osu", description: "The official osu! channel (english only).", icon: null, type: "public", lastMessageId: 9150004980, lastReadId: 9150004980, unread: false, canMessage: true },
+    { channelId: 1031, name: "Mrekk", description: "", icon: null, type: "PM", lastMessageId: 9150004711, lastReadId: 9150004711, unread: false, canMessage: true },
+    { channelId: 1038, name: "peppy", description: "", icon: null, type: "PM", lastMessageId: 9150004402, lastReadId: 9150004402, unread: false, canMessage: true },
+  ];
+}
+
+export function chatMessages(channelId: number): ChatMessage[] {
+  const base: ChatMessage[] = [
+    { id: 9150005001, senderId: 2, senderName: "peppy", avatarUrl: null, colour: "#3366FF", content: "welcome to osu! chat! :D", timestamp: "2026-12-21T15:10:04Z", action: false },
+    { id: 9150005002, senderId: 15511196, senderName: "AXAXAXAXA", avatarUrl: null, colour: "#FF66AA", content: "привет! а чат прямо в оверлее открывается?", timestamp: "2026-12-21T15:10:31Z", action: false },
+    { id: 9150005003, senderId: 2, senderName: "peppy", avatarUrl: null, colour: "#3366FF", content: "да, всё с сайта osu! — сообщения, личка и каналы", timestamp: "2026-12-21T15:11:12Z", action: false },
+    { id: 9150005004, senderId: 90210, senderName: "mrekk", avatarUrl: null, colour: "#FFD966", content: "gg, 1.2k pp on the new map O_O", timestamp: "2026-12-21T15:14:48Z", action: false },
+    { id: 9150005005, senderId: 15511196, senderName: "AXAXAXAXA", avatarUrl: null, colour: "#FF66AA", content: "это оно!", timestamp: "2026-12-21T15:15:02Z", action: false },
+  ];
+  if (channelId === 5) {
+    return [
+      { id: 9150004971, senderId: 441, senderName: "BanchoBot", avatarUrl: null, colour: "#FFCC22", content: "Welcome to #osu! Be nice to each other.", timestamp: "2026-12-21T14:58:02Z", action: false },
+      { id: 9150004972, senderId: 88213, senderName: "Cookiezi", avatarUrl: null, colour: "#FF8AD8", content: "anyone up for multiplayer?", timestamp: "2026-12-21T15:02:41Z", action: false },
+      { id: 9150004973, senderId: 15511196, senderName: "AXAXAXAXA", avatarUrl: null, colour: "#FF66AA", content: "i'm in, invite me", timestamp: "2026-12-21T15:03:10Z", action: false },
+    ];
+  }
+  if (channelId === 1024) {
+    return [
+      { id: 9150005041, senderId: 15511196, senderName: "AXAXAXAXA", avatarUrl: null, colour: "#FF66AA", content: "скинь карту, которую играл вчера", timestamp: "2026-12-21T16:40:12Z", action: false },
+      { id: 9150005042, senderId: 102, senderName: "vibecoddd", avatarUrl: null, colour: "#8E6BFF", content: "Midnight Circuit — Kurokotei, Insane, 5.87★", timestamp: "2026-12-21T16:41:03Z", action: false },
+      { id: 9150005043, senderId: 102, senderName: "vibecoddd", avatarUrl: null, colour: "#8E6BFF", content: "щас в оверлее скачаю и гляну", timestamp: "2026-12-21T16:41:20Z", action: false },
+    ];
+  }
+  return base.map((m) => ({ ...m, id: m.id + (channelId % 100) * 10 }));
+}
 
 const palette: Palette = {
   accent: "#FF6B8B",

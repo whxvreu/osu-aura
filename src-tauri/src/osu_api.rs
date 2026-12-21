@@ -1,5 +1,6 @@
 use crate::hub::AppState;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -1178,6 +1179,207 @@ pub async fn osu_beatmap_scores(
     })
     .await
     .map_err(|e| format!("beatmap scores task: {e}"))?
+}
+
+// ------------------------------------------------------------------ osu! website chat
+//
+// The OAuth API does not expose the user's own conversations to third-party
+// tokens, so the chat is read from the osu! website with the session of the
+// WebView2 profile: the user signs in once in a dedicated window and the hidden
+// Chromium bridge then calls the website's own `/community/chat/*` endpoints
+// with that session.
+
+fn web_chat_get(app: &AppHandle, path: &str) -> Result<serde_json::Value, String> {
+    let url = format!("https://osu.ppy.sh{path}");
+    let headers = vec![
+        ("Accept".to_string(), "application/json".to_string()),
+        ("X-Requested-With".to_string(), "XMLHttpRequest".to_string()),
+    ];
+    let (status, text) = bridge::request(app, &url, "GET", headers, None)?;
+    if status == 401 || status == 403 {
+        return Err("CHAT_LOGIN".into());
+    }
+    if status >= 400 || text.trim_start().starts_with('<') {
+        if text.contains("authentication")
+            || text.contains("<!DOCTYPE")
+            || text.contains("<html")
+        {
+            return Err("CHAT_LOGIN".into());
+        }
+        return Err(format!("osu! чат: HTTP {status}"));
+    }
+    serde_json::from_str::<serde_json::Value>(&text)
+        .map_err(|e| format!("Чат osu!: разбор ответа ({e})"))
+}
+
+fn abs_osu_url(u: Option<&str>) -> Option<String> {
+    u.filter(|s| !s.is_empty()).map(|s| {
+        if s.starts_with('/') {
+            format!("https://osu.ppy.sh{s}")
+        } else {
+            s.to_string()
+        }
+    })
+}
+
+fn normalize_web_channel(v: &serde_json::Value) -> serde_json::Value {
+    let attrs = v.get("current_user_attributes");
+    let last_msg = v.get("last_message_id").and_then(|x| x.as_i64()).unwrap_or(0);
+    let last_read = attrs
+        .and_then(|a| a.get("last_read_id"))
+        .and_then(|x| x.as_i64())
+        .or_else(|| v.get("last_read_id").and_then(|x| x.as_i64()))
+        .unwrap_or(0);
+    let icon = abs_osu_url(v.get("icon").and_then(|x| x.as_str()));
+    serde_json::json!({
+        "channelId": v.get("channel_id").and_then(|x| x.as_i64()).unwrap_or(0),
+        "name": v.get("name").and_then(|x| x.as_str()).unwrap_or(""),
+        "description": v.get("description").and_then(|x| x.as_str()).unwrap_or(""),
+        "icon": icon,
+        "type": v.get("type").and_then(|x| x.as_str()).unwrap_or(""),
+        "lastMessageId": last_msg,
+        "lastReadId": last_read,
+        "unread": last_msg > last_read,
+        "canMessage": attrs
+            .and_then(|a| a.get("can_message"))
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false),
+    })
+}
+
+fn normalize_web_messages(v: &serde_json::Value) -> Vec<serde_json::Value> {
+    let mut users: HashMap<i64, &serde_json::Value> = HashMap::new();
+    if let Some(arr) = v.get("users").and_then(|u| u.as_array()) {
+        for u in arr {
+            if let Some(id) = u.get("id").and_then(|x| x.as_i64()) {
+                users.insert(id, u);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(arr) = v.get("messages").and_then(|m| m.as_array()) {
+        for m in arr {
+            let sid = m.get("sender_id").and_then(|x| x.as_i64()).unwrap_or(0);
+            let u = users
+                .get(&sid)
+                .copied()
+                .or_else(|| m.get("sender"));
+            let username = u
+                .and_then(|x| x.get("username"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("osu!");
+            let avatar = abs_osu_url(u.and_then(|x| x.get("avatar_url")).and_then(|x| x.as_str()));
+            let colour = u
+                .and_then(|x| x.get("profile_colour"))
+                .and_then(|x| x.as_str());
+            let action = m
+                .get("is_action")
+                .map(|x| {
+                    x.as_bool()
+                        .unwrap_or_else(|| x.as_i64().map(|n| n != 0).unwrap_or(false))
+                })
+                .unwrap_or(false);
+            out.push(serde_json::json!({
+                "id": m.get("message_id").and_then(|x| x.as_i64()).unwrap_or(0),
+                "senderId": sid,
+                "senderName": username,
+                "avatarUrl": avatar,
+                "colour": colour,
+                "content": m.get("content").and_then(|x| x.as_str()).unwrap_or(""),
+                "timestamp": m.get("timestamp").and_then(|x| x.as_str()).unwrap_or(""),
+                "action": action,
+            }));
+        }
+    }
+    out
+}
+
+#[tauri::command]
+pub async fn osu_chat_channels(app: AppHandle) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let raw = web_chat_get(
+            &app,
+            "/community/chat/updates?since=0&includes%5B%5D=presence",
+        )?;
+        let mut list: Vec<serde_json::Value> = raw
+            .get("presence")
+            .and_then(|p| p.as_array())
+            .map(|arr| arr.iter().map(normalize_web_channel).collect())
+            .unwrap_or_default();
+        list.sort_by(|a, b| {
+            let am = a.get("lastMessageId").and_then(|x| x.as_i64()).unwrap_or(0);
+            let bm = b.get("lastMessageId").and_then(|x| x.as_i64()).unwrap_or(0);
+            bm.cmp(&am)
+        });
+        Ok(serde_json::Value::Array(list))
+    })
+    .await
+    .map_err(|e| format!("chat task: {e}"))?
+}
+
+#[tauri::command]
+pub async fn osu_chat_messages(app: AppHandle, channel_id: u64) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let raw = web_chat_get(
+            &app,
+            &format!("/community/chat/channels/{channel_id}/messages?limit=50&return_object=1"),
+        )?;
+        Ok(serde_json::Value::Array(normalize_web_messages(&raw)))
+    })
+    .await
+    .map_err(|e| format!("chat messages task: {e}"))?
+}
+
+/// Opens (or focuses) the osu! website login window. The session cookie stays
+/// in Aura's WebView2 profile, so the chat keeps working after one sign-in.
+#[tauri::command]
+pub async fn chat_login_open(app: AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("osu-chat-login") {
+        let _ = w.show();
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let app2 = app.clone();
+        let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+        app.run_on_main_thread(move || {
+            let res = "https://osu.ppy.sh/community/chat"
+                .parse()
+                .map_err(|e| format!("url: {e}"))
+                .and_then(|url| {
+                    tauri::WebviewWindowBuilder::new(
+                        &app2,
+                        "osu-chat-login",
+                        tauri::WebviewUrl::External(url),
+                    )
+                    .title("osu! — вход для чата")
+                    .inner_size(520.0, 780.0)
+                    .min_inner_size(380.0, 520.0)
+                    .center()
+                    .always_on_top(true)
+                    .focused(true)
+                    .build()
+                    .map(|_| ())
+                    .map_err(|e| format!("chat login window: {e}"))
+                });
+            let _ = tx.send(res);
+        })
+        .map_err(|e| format!("main thread: {e}"))?;
+        rx.recv_timeout(Duration::from_secs(12))
+            .map_err(|_| "chat login window timeout".to_string())?
+    })
+    .await
+    .map_err(|e| format!("chat login task: {e}"))?
+}
+
+#[tauri::command]
+pub async fn chat_login_close(app: AppHandle) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        if let Some(w) = app.get_webview_window("osu-chat-login") {
+            let _ = w.close();
+        }
+    })
+    .await;
 }
 
 fn emit_download(app: &AppHandle, update: DownloadUpdate) {

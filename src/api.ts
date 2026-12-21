@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
+  ChatChannel,
+  ChatMessage,
   Diag,
   DiscordPrefs,
   DownloadUpdate,
@@ -224,6 +226,30 @@ export async function osuBeatmapScores(
   });
 }
 
+export async function osuChatChannels(): Promise<ChatChannel[]> {
+  if (!IS_TAURI) return mock.chatChannels();
+  return invoke<ChatChannel[]>("osu_chat_channels");
+}
+
+export async function osuChatMessages(channelId: number): Promise<ChatMessage[]> {
+  if (!IS_TAURI) return mock.chatMessages(channelId);
+  return invoke<ChatMessage[]>("osu_chat_messages", { channelId });
+}
+
+export async function chatLoginOpen(): Promise<void> {
+  if (!IS_TAURI) return;
+  await invoke("chat_login_open");
+}
+
+export async function chatLoginClose(): Promise<void> {
+  if (!IS_TAURI) return;
+  try {
+    await invoke("chat_login_close");
+  } catch {
+    // ignored
+  }
+}
+
 export async function osuDownload(setId: number): Promise<void> {
   if (!IS_TAURI) return;
   await invoke("osu_download", { setId });
@@ -323,6 +349,10 @@ export const api = {
   osuRankings,
   osuBeatmapset,
   osuBeatmapScores,
+  osuChatChannels,
+  osuChatMessages,
+  chatLoginOpen,
+  chatLoginClose,
   osuDownload,
   onOauthChanged,
   onOauthError,

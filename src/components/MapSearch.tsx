@@ -5,6 +5,7 @@ import { dict, useLang } from "../i18n";
 import { Dropdown, type DropdownOption } from "./Dropdown";
 import { MapPage } from "./MapPage";
 import { UserProfile } from "./UserProfile";
+import { OsuChat } from "./OsuChat";
 import type {
   DownloadUpdate,
   OAuthStatus,
@@ -128,7 +129,7 @@ const RU = {
   profileWord: "профиль",
   logout: "Выйти",
   chatBtn: "Чат",
-  chatTitle: "Открыть мои сообщения в чате osu! на сайте",
+  chatTitle: "Чат osu! — твои сообщения с сайта",
   tabSearch: "Поиск",
   tabPerf: "Performance",
   tabScore: "Score",
@@ -235,7 +236,7 @@ const EN: typeof RU = {
   profileWord: "profile",
   logout: "Log out",
   chatBtn: "Chat",
-  chatTitle: "Open my messages in osu! chat on the website",
+  chatTitle: "osu! chat — your messages from the website",
   tabSearch: "Search",
   tabPerf: "Performance",
   tabScore: "Score",
@@ -515,6 +516,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
   const [clientSecret, setClientSecret] = useState("");
 
   const [tab, setTab] = useState<Tab>("maps");
+  const [chatOpen, setChatOpen] = useState(false);
 
   // ---- beatmap search ----
   const [query, setQuery] = useState("");
@@ -1634,6 +1636,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                 aria-selected={tab === "maps"}
                 className={`imaps__tab ${tab === "maps" ? "is-active" : ""}`}
                 onClick={() => {
+                  setChatOpen(false);
                   setTab("maps");
                   setMapView(null);
                 }}
@@ -1646,6 +1649,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                 aria-selected={tab === "users"}
                 className={`imaps__tab ${tab === "users" ? "is-active" : ""}`}
                 onClick={() => {
+                  setChatOpen(false);
                   setTab("users");
                   setMapView(null);
                 }}
@@ -1658,6 +1662,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                 aria-selected={tab === "profile"}
                 className={`imaps__tab ${tab === "profile" ? "is-active" : ""}`}
                 onClick={() => {
+                  setChatOpen(false);
                   setTab("profile");
                   setMapView(null);
                 }}
@@ -1667,9 +1672,12 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
             </div>
             <button
               type="button"
-              className="imaps__chat"
+              className={`imaps__chat ${chatOpen ? "is-active" : ""}`}
               title={T.chatTitle}
-              onClick={() => openExternal("https://osu.ppy.sh/community/chat")}
+              onClick={() => {
+                setMapView(null);
+                setChatOpen((v) => !v);
+              }}
             >
               <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
                 <path
@@ -1688,6 +1696,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
               className="imaps__user imaps__user--btn"
               title={T.myProfileTab}
               onClick={() => {
+                setChatOpen(false);
                 setTab("profile");
                 setMapView(null);
               }}
@@ -1696,12 +1705,23 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
               <span className="imaps__user-name">{oauth.username ?? "osu!"}</span>
               <span className="imaps__user-open">{T.profileWord}</span>
             </button>
-            <button type="button" className="imaps__logout" onClick={() => void logout()}>
+            <button
+              type="button"
+              className="imaps__logout"
+              onClick={() => {
+                setChatOpen(false);
+                void logout();
+              }}
+            >
               {T.logout}
             </button>
           </div>
 
-          {tab === "maps" && mapsBody}
+          {chatOpen ? (
+            <OsuChat myId={oauth?.userId ?? null} />
+          ) : (
+            <>
+              {tab === "maps" && mapsBody}
           {tab === "users" &&
             (usersView.kind === "profile" ? (
               <UserProfile
@@ -1747,6 +1767,8 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                 }
               }}
             />
+          )}
+            </>
           )}
         </>
       );

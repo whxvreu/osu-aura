@@ -316,6 +316,29 @@ export interface OsuBeatmapScores {
   scores: OsuBeatmapScore[];
 }
 
+export interface ChatChannel {
+  channelId: number;
+  name: string;
+  description: string;
+  icon: string | null;
+  type: string;
+  lastMessageId: number;
+  lastReadId: number;
+  unread: boolean;
+  canMessage: boolean;
+}
+
+export interface ChatMessage {
+  id: number;
+  senderId: number;
+  senderName: string;
+  avatarUrl: string | null;
+  colour: string | null;
+  content: string;
+  timestamp: string;
+  action: boolean;
+}
+
 export const DEFAULT_PALETTE: Palette = {
   accent: "#0A84FF",
   accent2: "#5E5CE6",
