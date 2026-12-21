@@ -1339,11 +1339,30 @@ pub async fn chat_login_open(app: AppHandle) -> Result<(), String> {
         let _ = w.set_focus();
         return Ok(());
     }
+    // Use osu!'s dedicated full-page login form (the OAuth authorize screen)
+    // instead of the chat page: the chat page's login is a collapsible navbar
+    // dropdown that can end up hidden on narrow windows. The session cookie
+    // set by this form is the same website session the chat needs.
+    let login_url = {
+        let state = app.state::<AppState>();
+        let data = state.oauth.lock().map(|d| d.clone()).unwrap_or_default();
+        let client_id = data.client_id.trim();
+        if client_id.is_empty() {
+            "https://osu.ppy.sh/community/chat".to_string()
+        } else {
+            format!(
+                "https://osu.ppy.sh/oauth/authorize?client_id={}&redirect_uri={}&response_type=code&scope={}&state=aura-chat-login",
+                url_encode(client_id),
+                url_encode(REDIRECT_URI),
+                url_encode(OAUTH_SCOPE),
+            )
+        }
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let app2 = app.clone();
         let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
         app.run_on_main_thread(move || {
-            let res = "https://osu.ppy.sh/community/chat"
+            let res = login_url
                 .parse()
                 .map_err(|e| format!("url: {e}"))
                 .and_then(|url| {
@@ -1353,7 +1372,7 @@ pub async fn chat_login_open(app: AppHandle) -> Result<(), String> {
                         tauri::WebviewUrl::External(url),
                     )
                     .title("osu! — вход для чата")
-                    .inner_size(520.0, 780.0)
+                    .inner_size(540.0, 800.0)
                     .min_inner_size(380.0, 520.0)
                     .center()
                     .always_on_top(true)
