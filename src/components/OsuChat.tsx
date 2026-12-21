@@ -15,9 +15,13 @@ const RU = {
   retry: "Повторить",
   loginTitle: "Вход в чат osu!",
   loginText:
-    "Чат открывается с сайта osu!. Один раз войди в свой аккаунт в отдельном окне — сессия сохранится в Aura, и твои сообщения из чата сайта появятся прямо в острове.",
-  loginBtn: "Войти в osu!",
-  loginNote: "Окно входа открывается автоматически поверх игры и закрывается само после входа.",
+    "Чат открывается с сайта osu! под твоей сессией из браузера — пароль вводить не нужно. Открой osu.ppy.sh в браузере (там ты уже вошёл), нажми F12 → Application → Cookies → https://osu.ppy.sh → скопируй значение cookie osu_session и вставь сюда.",
+  cookieLabel: "Cookie osu_session",
+  cookiePh: "Вставь значение osu_session…",
+  loginBtn: "Войти в чат",
+  saving: "Проверяем…",
+  loginNote: "Cookie хранится локально в Aura и используется только для запросов к osu.ppy.sh.",
+  cookieBad: "Сессия не подошла или истекла — скопируй значение osu_session из браузера ещё раз.",
   errPrefix: "Не удалось загрузить чат",
   errNet: "Не удалось связаться с osu! Проверь интернет и попробуй ещё раз.",
   msgErr: "Не удалось загрузить сообщения",
@@ -35,9 +39,13 @@ const EN = {
   retry: "Retry",
   loginTitle: "Sign in to osu! chat",
   loginText:
-    "The chat comes from the osu! website. Sign in to your account once in the window that opens — the session stays in Aura and your site chat messages appear right in the island.",
-  loginBtn: "Sign in to osu!",
-  loginNote: "The sign-in window opens automatically above the game and closes itself once you are signed in.",
+    "The chat comes from the osu! website under your browser session — no password needed. Open osu.ppy.sh in your browser (you are already signed in there), press F12 → Application → Cookies → https://osu.ppy.sh → copy the osu_session cookie value and paste it here.",
+  cookieLabel: "osu_session cookie",
+  cookiePh: "Paste the osu_session value…",
+  loginBtn: "Open chat",
+  saving: "Checking…",
+  loginNote: "The cookie is stored locally in Aura and only used for requests to osu.ppy.sh.",
+  cookieBad: "The session was rejected or expired — copy the osu_session cookie from your browser again.",
   errPrefix: "Could not load chat",
   errNet: "Could not reach osu!. Check your connection and try again.",
   msgErr: "Could not load messages",
@@ -85,10 +93,12 @@ export function OsuChat({ myId }: { myId: number | null }) {
   const [msgLoading, setMsgLoading] = useState(false);
   const [msgError, setMsgError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
+  const [cookieInput, setCookieInput] = useState("");
+  const [gateError, setGateError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const chSeq = useRef(0);
   const msgSeq = useRef(0);
-  const loginWinRef = useRef(false);
   const listRef = useRef<HTMLDivElement>(null);
 
   const reloadChannels = useCallback(async (silent: boolean) => {
@@ -102,12 +112,9 @@ export function OsuChat({ myId }: { myId: number | null }) {
       if (my !== chSeq.current) return;
       setChannels(list);
       setLoginNeeded(false);
+      setGateError(null);
       setError(null);
       setChLoading(false);
-      if (loginWinRef.current) {
-        loginWinRef.current = false;
-        void api.chatLoginClose();
-      }
       setActive((cur) => {
         if (cur != null && list.some((c) => c.channelId === cur)) return cur;
         return list[0]?.channelId ?? null;
@@ -151,7 +158,6 @@ export function OsuChat({ myId }: { myId: number | null }) {
 
   // Initial load (+ manual refresh).
   useEffect(() => {
-    loginWinRef.current = false;
     void reloadChannels(false);
   }, [nonce, reloadChannels]);
 
@@ -166,13 +172,13 @@ export function OsuChat({ myId }: { myId: number | null }) {
     void reloadMessages(active, false);
   }, [active, reloadMessages]);
 
-  // Polling: fast while waiting for the website sign-in, slow otherwise.
+  // Polling while the session is present.
   useEffect(() => {
-    const delay = loginNeeded ? 2500 : 12000;
+    if (loginNeeded) return;
     const id = window.setInterval(() => {
       void reloadChannels(true);
-      if (!loginNeeded && active != null) void reloadMessages(active, true);
-    }, delay);
+      if (active != null) void reloadMessages(active, true);
+    }, 12000);
     return () => window.clearInterval(id);
   }, [loginNeeded, active, reloadChannels, reloadMessages]);
 
@@ -182,26 +188,35 @@ export function OsuChat({ myId }: { myId: number | null }) {
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages, active]);
 
-  const openLogin = useCallback(async () => {
-    loginWinRef.current = true;
+  const saveCookie = useCallback(async () => {
+    const value = cookieInput.trim();
+    if (!value) return;
+    setSaving(true);
+    setGateError(null);
     try {
-      await api.chatLoginOpen();
-    } catch (e) {
-      loginWinRef.current = false;
+      await api.osuChatSetCookie(value);
+      const list = await api.osuChatChannels();
+      setChannels(list);
+      setActive((cur) => {
+        if (cur != null && list.some((c) => c.channelId === cur)) return cur;
+        return list[0]?.channelId ?? null;
+      });
       setLoginNeeded(false);
-      setError(rawErr(e));
+      setCookieInput("");
+      setError(null);
+      setChLoading(false);
+      setGateError(null);
+    } catch (e) {
+      const raw = rawErr(e);
+      if (raw.includes("CHAT_LOGIN")) {
+        setGateError(T.cookieBad);
+      } else {
+        setGateError(errorText(raw, T));
+      }
+    } finally {
+      setSaving(false);
     }
-  }, []);
-
-  // First time the chat is opened without an osu! website session, pop the
-  // sign-in window automatically; it closes itself once the login succeeds.
-  const autoOpenedRef = useRef(false);
-  useEffect(() => {
-    if (loginNeeded && !autoOpenedRef.current) {
-      autoOpenedRef.current = true;
-      void openLogin();
-    }
-  }, [loginNeeded, openLogin]);
+  }, [cookieInput, T]);
 
   const activeChannel = channels.find((c) => c.channelId === active) ?? null;
 
@@ -223,8 +238,32 @@ export function OsuChat({ myId }: { myId: number | null }) {
           </div>
           <h4>{T.loginTitle}</h4>
           <p>{T.loginText}</p>
-          <button type="button" className="ichat__login" onClick={() => void openLogin()}>
-            {T.loginBtn}
+          <label className="ichat__cookie-label" htmlFor="ichat-cookie">
+            {T.cookieLabel}
+          </label>
+          <textarea
+            id="ichat-cookie"
+            className="ichat__cookie-input"
+            value={cookieInput}
+            spellCheck={false}
+            autoComplete="off"
+            placeholder={T.cookiePh}
+            onChange={(e) => setCookieInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                void saveCookie();
+              }
+            }}
+          />
+          {gateError && <div className="ichat__gate-err">{gateError}</div>}
+          <button
+            type="button"
+            className="ichat__login"
+            disabled={saving || !cookieInput.trim()}
+            onClick={() => void saveCookie()}
+          >
+            {saving ? T.saving : T.loginBtn}
           </button>
           <div className="ichat__gate-note">{T.loginNote}</div>
         </div>

@@ -1184,29 +1184,88 @@ pub async fn osu_beatmap_scores(
 // ------------------------------------------------------------------ osu! website chat
 //
 // The OAuth API does not expose the user's own conversations to third-party
-// tokens, so the chat is read from the osu! website with the session of the
-// WebView2 profile: the user signs in once in a dedicated window and the hidden
-// Chromium bridge then calls the website's own `/community/chat/*` endpoints
-// with that session.
+// tokens, so the chat is read from the osu! website with the `osu_session`
+// cookie of the user's browser. The user copies that cookie once from
+// DevTools (they are already signed in there); it is stored locally and sent
+// to the website's `/community/chat/*` endpoints.
 
-fn web_chat_get(app: &AppHandle, path: &str) -> Result<serde_json::Value, String> {
+fn chat_cookie_for(state: &AppState) -> Option<String> {
+    state
+        .chat_cookie
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Accepts the bare cookie value as well as `osu_session=...`, quoted strings
+/// or a full `Cookie:` header line copied from DevTools.
+pub fn normalize_chat_cookie(raw: &str) -> String {
+    let mut s = raw.trim().trim_matches('"').trim().to_string();
+    if let Some(rest) = s.strip_prefix("Cookie:") {
+        s = rest.trim().to_string();
+    }
+    if let Some(rest) = s.strip_prefix("osu_session=") {
+        s = rest.trim().to_string();
+    }
+    if let Some((head, _)) = s.split_once("; ") {
+        s = head.trim().to_string();
+    }
+    s.trim_matches('"').trim().to_string()
+}
+
+fn web_chat_get(cookie: &str, path: &str) -> Result<serde_json::Value, String> {
     let url = format!("https://osu.ppy.sh{path}");
-    let headers = vec![
-        ("Accept".to_string(), "application/json".to_string()),
-        ("X-Requested-With".to_string(), "XMLHttpRequest".to_string()),
-    ];
-    let (status, text) = bridge::request(app, &url, "GET", headers, None)?;
-    if status == 401 || status == 403 {
+    let resp = agent()
+        .get(&url)
+        .set(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+        )
+        .set("Accept", "application/json")
+        .set("Accept-Language", "ru,en;q=0.9")
+        .set("X-Requested-With", "XMLHttpRequest")
+        .set("Referer", "https://osu.ppy.sh/community/chat")
+        .set("Cookie", &format!("osu_session={cookie}"))
+        .call();
+    let (status, text) = match resp {
+        Ok(r) => {
+            let (st, _, body) = read_body(r)?;
+            (st, body)
+        }
+        Err(ureq::Error::Status(code, r)) => {
+            let (_, _, body) = read_body(r).unwrap_or((code, String::new(), String::new()));
+            (code, body)
+        }
+        Err(e) => return Err(format!("Сеть: {e}")),
+    };
+    if status == 401 || status == 403 || status == 419 {
         return Err("CHAT_LOGIN".into());
     }
-    if status >= 400 || text.trim_start().starts_with('<') {
-        if text.contains("authentication")
-            || text.contains("<!DOCTYPE")
-            || text.contains("<html")
-        {
+    if is_cloudflare_page(&text) {
+        return Err(
+            "osu! чат: Cloudflare не пропустил запрос. Попробуй позже или смени сеть/VPN.".into(),
+        );
+    }
+    if status >= 400 {
+        let msg = serde_json::from_str::<serde_json::Value>(&text)
+            .ok()
+            .and_then(|v| {
+                v.get("error")
+                    .or_else(|| v.get("message"))
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string())
+            })
+            .unwrap_or_else(|| format!("HTTP {status}"));
+        let low = msg.to_ascii_lowercase();
+        if low.contains("auth") || low.contains("unauthenticated") {
             return Err("CHAT_LOGIN".into());
         }
-        return Err(format!("osu! чат: HTTP {status}"));
+        return Err(format!("osu! чат: {msg}"));
+    }
+    if text.trim_start().starts_with('<') {
+        return Err("CHAT_LOGIN".into());
     }
     serde_json::from_str::<serde_json::Value>(&text)
         .map_err(|e| format!("Чат osu!: разбор ответа ({e})"))
@@ -1296,9 +1355,13 @@ fn normalize_web_messages(v: &serde_json::Value) -> Vec<serde_json::Value> {
 
 #[tauri::command]
 pub async fn osu_chat_channels(app: AppHandle) -> Result<serde_json::Value, String> {
+    let cookie = {
+        let state = app.state::<AppState>();
+        chat_cookie_for(&state).ok_or_else(|| "CHAT_LOGIN".to_string())?
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let raw = web_chat_get(
-            &app,
+            &cookie,
             "/community/chat/updates?since=0&includes%5B%5D=presence",
         )?;
         let mut list: Vec<serde_json::Value> = raw
@@ -1319,9 +1382,13 @@ pub async fn osu_chat_channels(app: AppHandle) -> Result<serde_json::Value, Stri
 
 #[tauri::command]
 pub async fn osu_chat_messages(app: AppHandle, channel_id: u64) -> Result<serde_json::Value, String> {
+    let cookie = {
+        let state = app.state::<AppState>();
+        chat_cookie_for(&state).ok_or_else(|| "CHAT_LOGIN".to_string())?
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let raw = web_chat_get(
-            &app,
+            &cookie,
             &format!("/community/chat/channels/{channel_id}/messages?limit=50&return_object=1"),
         )?;
         Ok(serde_json::Value::Array(normalize_web_messages(&raw)))
@@ -1330,75 +1397,35 @@ pub async fn osu_chat_messages(app: AppHandle, channel_id: u64) -> Result<serde_
     .map_err(|e| format!("chat messages task: {e}"))?
 }
 
-/// Opens (or focuses) the osu! website login window. The session cookie stays
-/// in Aura's WebView2 profile, so the chat keeps working after one sign-in.
+/// Saves the browser's `osu_session` cookie for the website chat.
 #[tauri::command]
-pub async fn chat_login_open(app: AppHandle) -> Result<(), String> {
-    if let Some(w) = app.get_webview_window("osu-chat-login") {
-        let _ = w.show();
-        let _ = w.set_focus();
-        return Ok(());
+pub fn osu_chat_set_cookie(
+    state: tauri::State<'_, AppState>,
+    cookie: String,
+) -> Result<(), String> {
+    let normalized = normalize_chat_cookie(&cookie);
+    if normalized.is_empty() {
+        return Err("Пустой cookie".into());
     }
-    // Use osu!'s dedicated full-page login form (the OAuth authorize screen)
-    // instead of the chat page: the chat page's login is a collapsible navbar
-    // dropdown that can end up hidden on narrow windows. The session cookie
-    // set by this form is the same website session the chat needs.
-    let login_url = {
-        let state = app.state::<AppState>();
-        let data = state.oauth.lock().map(|d| d.clone()).unwrap_or_default();
-        let client_id = data.client_id.trim();
-        if client_id.is_empty() {
-            "https://osu.ppy.sh/community/chat".to_string()
-        } else {
-            format!(
-                "https://osu.ppy.sh/oauth/authorize?client_id={}&redirect_uri={}&response_type=code&scope={}&state=aura-chat-login",
-                url_encode(client_id),
-                url_encode(REDIRECT_URI),
-                url_encode(OAUTH_SCOPE),
-            )
-        }
-    };
-    tauri::async_runtime::spawn_blocking(move || {
-        let app2 = app.clone();
-        let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
-        app.run_on_main_thread(move || {
-            let res = login_url
-                .parse()
-                .map_err(|e| format!("url: {e}"))
-                .and_then(|url| {
-                    tauri::WebviewWindowBuilder::new(
-                        &app2,
-                        "osu-chat-login",
-                        tauri::WebviewUrl::External(url),
-                    )
-                    .title("osu! — вход для чата")
-                    .inner_size(540.0, 800.0)
-                    .min_inner_size(380.0, 520.0)
-                    .center()
-                    .always_on_top(true)
-                    .focused(true)
-                    .build()
-                    .map(|_| ())
-                    .map_err(|e| format!("chat login window: {e}"))
-                });
-            let _ = tx.send(res);
-        })
-        .map_err(|e| format!("main thread: {e}"))?;
-        rx.recv_timeout(Duration::from_secs(12))
-            .map_err(|_| "chat login window timeout".to_string())?
-    })
-    .await
-    .map_err(|e| format!("chat login task: {e}"))?
+    {
+        let mut guard = state
+            .chat_cookie
+            .lock()
+            .map_err(|_| "chat cookie lock".to_string())?;
+        *guard = Some(normalized.clone());
+    }
+    fs::write(&state.chat_cookie_path, normalized)
+        .map_err(|e| format!("Сохранение сессии чата: {e}"))?;
+    Ok(())
 }
 
 #[tauri::command]
-pub async fn chat_login_close(app: AppHandle) {
-    let _ = tauri::async_runtime::spawn_blocking(move || {
-        if let Some(w) = app.get_webview_window("osu-chat-login") {
-            let _ = w.close();
-        }
-    })
-    .await;
+pub fn osu_chat_logout(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    if let Ok(mut guard) = state.chat_cookie.lock() {
+        *guard = None;
+    }
+    let _ = fs::remove_file(&state.chat_cookie_path);
+    Ok(())
 }
 
 fn emit_download(app: &AppHandle, update: DownloadUpdate) {

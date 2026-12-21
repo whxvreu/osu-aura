@@ -236,15 +236,15 @@ export async function osuChatMessages(channelId: number): Promise<ChatMessage[]>
   return invoke<ChatMessage[]>("osu_chat_messages", { channelId });
 }
 
-export async function chatLoginOpen(): Promise<void> {
+export async function osuChatSetCookie(cookie: string): Promise<void> {
   if (!IS_TAURI) return;
-  await invoke("chat_login_open");
+  await invoke("osu_chat_set_cookie", { cookie });
 }
 
-export async function chatLoginClose(): Promise<void> {
+export async function osuChatLogout(): Promise<void> {
   if (!IS_TAURI) return;
   try {
-    await invoke("chat_login_close");
+    await invoke("osu_chat_logout");
   } catch {
     // ignored
   }
@@ -351,8 +351,8 @@ export const api = {
   osuBeatmapScores,
   osuChatChannels,
   osuChatMessages,
-  chatLoginOpen,
-  chatLoginClose,
+  osuChatSetCookie,
+  osuChatLogout,
   osuDownload,
   onOauthChanged,
   onOauthError,

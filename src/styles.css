@@ -5341,3 +5341,56 @@ input {
 .ichat__msg.is-me .ichat__msg-text {
   color: #fff;
 }
+
+/* ---------------- osu! chat cookie sign-in gate ---------------- */
+.ichat__gate {
+  width: min(500px, 94%);
+}
+
+.ichat__cookie-label {
+  align-self: flex-start;
+  margin-top: 2px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.ichat__cookie-input {
+  width: 100%;
+  height: 76px;
+  resize: vertical;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  color: #fff;
+  font: 500 10.5px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ichat__cookie-input:focus {
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.ichat__cookie-input::placeholder {
+  color: rgba(255, 255, 255, 0.3);
+}
+
+.ichat__gate-err {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #ff8f8f;
+}
+
+.ichat__login:disabled {
+  opacity: 0.45;
+  cursor: default;
+  transform: none;
+  filter: none;
+}

@@ -72,6 +72,9 @@ pub struct AppState {
     pub input: Arc<IslandController>,
     pub oauth: Mutex<crate::osu_api::OAuthData>,
     pub oauth_path: PathBuf,
+    /// osu! website session cookie (`osu_session`) used by the in-island chat.
+    pub chat_cookie: Mutex<Option<String>>,
+    pub chat_cookie_path: PathBuf,
 }
 
 impl AppState {
@@ -87,6 +90,11 @@ impl AppState {
             });
         let oauth_path = config_dir.join("oauth.json");
         let oauth = crate::osu_api::load_oauth(&oauth_path);
+        let chat_cookie_path = config_dir.join("chat.dat");
+        let chat_cookie = fs::read_to_string(&chat_cookie_path)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         AppState {
             songs_dir: Mutex::new(songs_dir),
             demo_mode: AtomicBool::new(
@@ -109,6 +117,8 @@ impl AppState {
             input,
             oauth: Mutex::new(oauth),
             oauth_path,
+            chat_cookie: Mutex::new(chat_cookie),
+            chat_cookie_path,
         }
     }
 
