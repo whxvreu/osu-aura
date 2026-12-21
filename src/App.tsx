@@ -90,7 +90,7 @@ const RU = {
   suppressOsu: "Убрать активность osu!",
   discordIdLabel: "Discord Application ID",
   discordHint:
-    "ID приложения из discord.com/developers/applications. Картинка активности (обложка текущей карты или логотип Aura) подставляется автоматически. «Убрать активность osu!» выключает DiscordRichPresence в конфиге osu! — применится после выхода игры.",
+    "ID приложения из discord.com/developers/applications. Иконка активности (логотип Aura) подставляется автоматически. «Убрать активность osu!» выключает DiscordRichPresence в конфиге osu! — применится после выхода игры.",
   osuCard: "Профиль osu!",
   uid: "osu! UID",
   nick: "Ник",
@@ -179,7 +179,7 @@ const EN: typeof RU = {
   suppressOsu: "Hide osu! activity",
   discordIdLabel: "Discord Application ID",
   discordHint:
-    "Application ID from discord.com/developers/applications. The activity image (current beatmap cover or Aura logo) is resolved automatically. “Hide osu! activity” turns off DiscordRichPresence in the osu! config — takes effect after osu! exits.",
+    "Application ID from discord.com/developers/applications. The activity image (Aura logo) is resolved automatically. “Hide osu! activity” turns off DiscordRichPresence in the osu! config — takes effect after osu! exits.",
   osuCard: "osu! profile",
   uid: "osu! UID",
   nick: "Nickname",

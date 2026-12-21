@@ -1,27 +1,40 @@
 <p align="center">
-  <img src="assets/aura-logo.png" width="160" alt="osu! Aura logo" />
-</p>
-
-<h1 align="center">osu! Aura</h1>
-
-<p align="center">
-  <b>Dynamic Island‑стиль оверлей для osu!standard (osu! stable)</b><br/>
-  live PP, точность, комбо, поиск и скачивание карт, профили игроков, лидерборды и Discord Rich Presence — всё в одном плавающем острове.
+  <img src="assets/readme/hero.png" alt="osu! Aura — Dynamic Island overlay для osu!standard" width="100%" />
 </p>
 
 <p align="center">
-  <a href="../../releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/whxvreu/osu-aura?style=for-the-badge&color=ff4fa3" /></a>
-  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2010%2F11-5e8bff?style=for-the-badge" />
-  <img alt="Game" src="https://img.shields.io/badge/mode-osu!standard-ff6bb5?style=for-the-badge" />
+  <a href="../../releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/whxvreu/osu-aura?style=for-the-badge&label=release&color=ff4fa3" /></a>
+  <a href="../../releases/latest"><img alt="Downloads" src="https://img.shields.io/github/downloads/whxvreu/osu-aura/total?style=for-the-badge&label=downloads&color=5e8bff" /></a>
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-7c5cff?style=for-the-badge" />
+  <img alt="Mode" src="https://img.shields.io/badge/mode-osu!standard-ff6bb5?style=for-the-badge" />
+  <img alt="Language" src="https://img.shields.io/badge/interface-RU%20%2F%20EN-4fd1c5?style=for-the-badge" />
 </p>
 
 <p align="center">
-  <img src="assets/screenshots/gameplay.png" width="900" alt="Aura во время игры" />
+  <b>Dynamic Island-стиль оверлей для osu!standard (osu! stable):</b> live PP, точность, комбо, поиск и скачивание карт,<br/>
+  профили игроков, лидерборды и Discord Rich Presence — всё в одном плавающем острове.
+</p>
+
+<p align="center">
+  <a href="../../releases/latest"><b>⬇ Скачать последний релиз</b></a>
+  &nbsp;·&nbsp; <a href="#установка">Установка</a>
+  &nbsp;·&nbsp; <a href="#возможности">Возможности</a>
+  &nbsp;·&nbsp; <a href="#управление">Управление</a>
+  &nbsp;·&nbsp; <a href="#сборка-из-исходников">Сборка</a>
+</p>
+
+<p align="center">
+  <img src="assets/readme/gameplay.png" width="100%" alt="osu! Aura во время игры" />
+  <br/><sub>Во время игры: мини-пилюля с эквалайзером и кольцо прогресса карты, а вокруг — виджеты статистики</sub>
 </p>
 
 ---
 
 ## Возможности
+
+<p align="center">
+  <img src="assets/readme/features.png" width="100%" alt="Возможности osu! Aura" />
+</p>
 
 ### Dynamic Island
 - **Компактный вид:** обложка карты, название, артист · сложность, моды и **визуализатор реального звука** (WebAudio-анализ аудиофайла карты, синхронизированный со временем игры из памяти osu!).
@@ -54,15 +67,33 @@
 - Панель закрывается кликом в любом пустом месте вне острова, крестиком или **Esc**. Размер панели настраивается в редакторе.
 
 <p align="center">
-  <img src="assets/screenshots/search.png" width="780" alt="Поиск карт" /><br/>
-  <img src="assets/screenshots/mappage.png" width="780" alt="Страница карты с лидербордом" /><br/>
-  <img src="assets/screenshots/profile.png" width="780" alt="Профиль игрока" />
+  <img src="assets/readme/search.png" width="100%" alt="Поиск карт" />
+  <br/><sub>Поиск карт: фильтры, сложности со звёздами и скачивание <code>.osz</code> в один клик</sub>
 </p>
+
+<table>
+<tr>
+<td width="50%"><img src="assets/readme/mappage.png" alt="Страница карты с лидербордом" /></td>
+<td width="50%"><img src="assets/readme/profile.png" alt="Профиль игрока" /></td>
+</tr>
+<tr>
+<td align="center"><sub>Страница карты: описание, сложности и лидерборд</sub></td>
+<td align="center"><sub>Профиль игрока: ранг, статистика и топ-скоры</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="assets/readme/ranking.png" alt="Рейтинг игроков" /></td>
+<td width="50%"><img src="assets/readme/light.png" alt="Виджеты на фоне светлой карты" /></td>
+</tr>
+<tr>
+<td align="center"><sub>Рейтинг игроков: Performance / Score, фильтр по стране</sub></td>
+<td align="center"><sub>Светлые обложки: карточки автоматически затемняются</sub></td>
+</tr>
+</table>
 
 ### Discord Rich Presence
 - Aura выводит собственную активность в Discord: что играет в osu! (`Артист — Название [сложность]`, `97.42% · 523x · 214pp`), полосу прогресса карты, а также состояние song select, экрана результата и главного меню.
+- **Большая картинка активности — логотип Aura** — подставляется автоматически, ничего загружать в Discord не нужно.
 - **«Убрать активность osu!»** — Aura записывает `DiscordRichPresence = 0` в конфиг osu! (когда игра закрыта, применяется после выхода osu!), чтобы в Discord осталась только её активность; при выключении возвращает прежнее значение.
-- Большая картинка активности подставляется автоматически: обложка текущей карты (или логотип Aura, когда карта не выбрана) — ничего загружать в Discord не нужно.
 - По умолчанию используется Application ID `1584567020026859583`, свой можно указать в настройках.
 
 ### Редактор и настройки
@@ -70,11 +101,6 @@
 - **Библиотека** — включение/выключение виджетов.
 - **Профили** — сохранённые раскладки под разные задачи (создать из текущей, применить, переименовать, перезаписать, удалить).
 - **Настройки** — удержание острова, размер панели поиска, Discord RP и Discord ID, язык интерфейса (**Русский / English**), профиль osu! (UID/ник), проверка обновлений.
-- Светлые обложки карт: карточки виджетов автоматически затемняются, текст остаётся светлым (без грязных теней).
-
-<p align="center">
-  <img src="assets/screenshots/light.png" width="780" alt="Светлая карта: затемнённые карточки" />
-</p>
 
 ### Автообновление
 Aura сама проверяет [последний релиз](../../releases/latest) этого репозитория при запуске и раз в 6 часов. Если вышла новая версия — скачивает `osu-aura-overlay.exe` (с проверкой размера и SHA-256), заменяет себя и перезапускается. Вручную: **Редактор → Настройки → Проверить обновления**.
@@ -89,7 +115,7 @@ Aura сама проверяет [последний релиз](../../releases/
    - при первом открытии панели поиска Aura попросит **Client ID** и **Client Secret** OAuth-приложения osu!;
    - создайте приложение на [osu.ppy.sh → Account → OAuth Applications](https://osu.ppy.sh/home/account/edit) с Redirect URI `http://127.0.0.1:17372/callback`, вставьте ключи — Aura сама откроет страницу авторизации в вашем браузере;
    - ключи и токены хранятся локально в `%APPDATA%\dev.vibecoddd.aura\oauth.json` и никуда не отправляются.
-4. Запустите osu! и откройте меню «Редактор → Настройки» (`Ctrl+Alt+O`), чтобы при желании изменить язык, размеры острова/панели или параметры Discord.
+4. Откройте меню **«Редактор → Настройки»** (`Ctrl+Alt+O`), чтобы при желании изменить язык, размеры острова/панели или параметры Discord.
 
 Портативный вариант: `osu-aura-overlay.exe` из релиза можно запускать без установки; автообновление работает и для него.
 
@@ -130,17 +156,17 @@ npm run tauri build
 - `src-tauri/src/osu_api.rs` — OAuth 2.0, osu! API v2 (поиск карт и игроков, профили, лидерборды, скачивание `.osz`);
 - `src-tauri/src/discord.rs` — Discord Rich Presence через локальный IPC;
 - `src-tauri/src/updater.rs` — автообновление с GitHub Releases;
-- `src-tauri/src/input.rs`, `hub.rs`, `discord.rs` — глобальный опрос курсора и жест удержания, цикл состояния, команды;
+- `src-tauri/src/input.rs`, `hub.rs`, `lib.rs` — глобальный опрос курсора и жест удержания, цикл состояния, команды;
 - `src/` — React + TypeScript + Vite интерфейс (Dynamic Island, 9 виджетов, редактор, профили, поиск, i18n RU/EN).
 
 ---
 
 ## English (short)
 
-**osu! Aura** is a Dynamic Island–style overlay for osu!standard (osu! stable) for Windows: live PP / accuracy / combo widgets, real audio visualizer, built-in beatmap search with one-click `.osz` download & auto-import, player search, profiles, leaderboards, in-island beatmap page, Discord Rich Presence, layout profiles, Alt/Shift snapping, RU/EN interface and auto-update from this repository's releases.
+**osu! Aura** is a Dynamic Island–style overlay for osu!standard (osu! stable) for Windows: live PP / accuracy / combo widgets, real audio visualizer, built-in beatmap search with one-click `.osz` download & auto-import, player search, profiles, leaderboards, in-island beatmap page, Discord Rich Presence (the Aura logo is used as the activity image automatically), layout profiles, Alt/Shift snapping, RU/EN interface and auto-update from this repository's releases.
 
 Download `osu-aura-setup.exe` from [Releases](../../releases/latest), run osu! and Aura, then enter your osu! OAuth application keys (Redirect URI `http://127.0.0.1:17372/callback`) when the search panel asks for them. Keys are stored locally in `%APPDATA%\dev.vibecoddd.aura\oauth.json`.
 
 ---
 
-<p align="center"><sub>Сделано с ♥ для osu!standard · <a href="../../releases/latest">Releases</a></sub></p>
+<p align="center"><sub>Сделано с ♥ для osu!standard · <a href="../../releases/latest">Releases</a> · <a href="../../issues">Issues</a></sub></p>

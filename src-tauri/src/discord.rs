@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 /// Default Discord application (Rich Presence only; the ID is not a secret).
 pub const DEFAULT_DISCORD_APP_ID: &str = "1584567020026859583";
-/// Public fallback image for the activity when no beatmap cover is available.
+/// Public image for the activity: the Aura logo.
 const LOGO_URL: &str = "https://raw.githubusercontent.com/whxvreu/osu-aura/main/assets/aura-logo.png";
 const SEND_INTERVAL: Duration = Duration::from_millis(4200);
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(4000);
@@ -191,12 +191,9 @@ struct Built {
     activity: serde_json::Value,
 }
 
-fn cover_for(set_id: i32) -> String {
-    if set_id > 0 {
-        format!("https://assets.ppy.sh/beatmaps/{set_id}/covers/cover.jpg")
-    } else {
-        LOGO_URL.to_string()
-    }
+/// Large image for the Discord activity: always the Aura logo.
+fn activity_image() -> String {
+    LOGO_URL.to_string()
 }
 
 fn build_activity(snap: &Snapshot) -> Option<Built> {
@@ -224,7 +221,7 @@ fn build_activity(snap: &Snapshot) -> Option<Built> {
         (
             details,
             state,
-            Some(cover_for(m.set_id)),
+            Some(activity_image()),
             Some(format!("{:.2}★ · {:.0} BPM", m.stars, m.bpm)),
             None,
         )
@@ -255,7 +252,7 @@ fn build_activity(snap: &Snapshot) -> Option<Built> {
         (
             details,
             state,
-            Some(cover_for(m.set_id)),
+            Some(activity_image()),
             Some(format!("{:.2}★ · {:.0} BPM", m.stars, m.bpm)),
             ts,
         )
@@ -272,7 +269,7 @@ fn build_activity(snap: &Snapshot) -> Option<Built> {
         (
             details,
             state,
-            Some(cover_for(m.set_id)),
+            Some(activity_image()),
             Some(format!("{:.2}★ · {:.0} BPM", m.stars, m.bpm)),
             None,
         )
@@ -296,7 +293,7 @@ fn build_activity(snap: &Snapshot) -> Option<Built> {
 
     // Discord's RPC handler resolves `http(s)://` image URLs itself through the
     // logged-in client (external-assets) before publishing the activity, so the
-    // beatmap cover / Aura logo appear without uploading any assets manually.
+    // Aura logo appears without uploading any assets manually.
     let mut activity = serde_json::Map::new();
     activity.insert("details".into(), serde_json::Value::String(details));
     activity.insert("state".into(), serde_json::Value::String(state));
