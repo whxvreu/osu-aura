@@ -244,8 +244,8 @@ export function UserProfile({ data, loading, error, onRetry, onBack, onOpenUrl }
 
       {grades && (
         <div className="uprof__grades">
-          <span className="uprof__grade is-ss">SS <b>{fmtInt(grades.ss ?? 0)}</b></span>
-          <span className="uprof__grade is-s">S <b>{fmtInt(grades.s ?? 0)}</b></span>
+          <span className="uprof__grade is-ss">SS <b>{fmtInt((grades.ss ?? 0) + (grades.ssh ?? 0))}</b></span>
+          <span className="uprof__grade is-s">S <b>{fmtInt((grades.s ?? 0) + (grades.sh ?? 0))}</b></span>
           <span className="uprof__grade is-a">A <b>{fmtInt(grades.a ?? 0)}</b></span>
           {p.replaysWatched != null && p.replaysWatched > 0 && (
             <span className="uprof__grade-note">реплеев просмотрено: {fmtInt(p.replaysWatched)}</span>
@@ -256,7 +256,11 @@ export function UserProfile({ data, loading, error, onRetry, onBack, onOpenUrl }
       <div className="uprof__section-title">Лучшие скоры</div>
       <div className="uprof__scores">
         {data.topScores.length === 0 ? (
-          <div className="uprof__empty">Нет доступных скоров.</div>
+          <div className="uprof__empty">
+            {data.scoresError
+              ? `Не удалось загрузить скоры: ${data.scoresError}`
+              : "Нет доступных скоров."}
+          </div>
         ) : (
           data.topScores.map((s, i) => (
             <ScoreRow key={`${s.beatmapId ?? i}-${i}`} s={s} onOpenUrl={onOpenUrl} />

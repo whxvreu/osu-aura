@@ -932,8 +932,24 @@ pub async fn osu_user_profile(app: AppHandle, user: String) -> Result<serde_json
         let enc = url_encode(&u);
         let profile_raw = api_get_authed(&app, &format!("{API_BASE}/users/{enc}/osu"))?;
         let profile = norm_user(&profile_raw);
-        let scores_url = format!("{API_BASE}/users/{enc}/scores/best?mode=osu&limit=5&offset=0");
-        let scores_raw = api_get_authed(&app, &scores_url).unwrap_or(serde_json::Value::Array(vec![]));
+        // The scores route only resolves numeric ids (a username returns 404 there).
+        let scores_user = profile
+            .get("id")
+            .and_then(|v| v.as_u64())
+            .map(|id| id.to_string())
+            .unwrap_or_else(|| u.clone());
+        let scores_url = format!(
+            "{API_BASE}/users/{}/scores/best?mode=osu&limit=5&offset=0",
+            url_encode(&scores_user)
+        );
+        let mut scores_error: Option<String> = None;
+        let scores_raw = match api_get_authed(&app, &scores_url) {
+            Ok(v) => v,
+            Err(e) => {
+                scores_error = Some(e);
+                serde_json::Value::Array(vec![])
+            }
+        };
         let mut scores = Vec::new();
         if let Some(arr) = scores_raw.as_array() {
             for s in arr.iter().take(5) {
@@ -972,8 +988,14 @@ pub async fn osu_user_profile(app: AppHandle, user: String) -> Result<serde_json
                     "beatmapId": bm.and_then(|b| b.get("id")).cloned().unwrap_or(serde_json::Value::Null),
                 }));
             }
+        } else if scores_error.is_none() {
+            let raw = scores_raw.to_string();
+            scores_error = Some(format!(
+                "osu! API вернул не список скоров: {}",
+                &raw[..raw.len().min(240)]
+            ));
         }
-        Ok(serde_json::json!({ "profile": profile, "topScores": scores }))
+        Ok(serde_json::json!({ "profile": profile, "topScores": scores, "scoresError": scores_error }))
     })
     .await
     .map_err(|e| format!("profile task: {e}"))?

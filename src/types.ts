@@ -177,7 +177,9 @@ export interface OsuSearchResult {
 
 export interface OsuGradeCounts {
   ss?: number;
+  ssh?: number;
   s?: number;
+  sh?: number;
   a?: number;
 }
 
@@ -230,6 +232,7 @@ export interface OsuUserScore {
 export interface OsuUserProfileData {
   profile: OsuUser;
   topScores: OsuUserScore[];
+  scoresError?: string | null;
 }
 
 export const DEFAULT_PALETTE: Palette = {
