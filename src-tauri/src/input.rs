@@ -23,8 +23,7 @@ pub struct IslandController {
     edit_mode: AtomicBool,
     hover: AtomicBool,
     hold_ms: AtomicU64,
-    browser_open: AtomicBool,
-    browser_rect: Mutex<Option<IslandRect>>,
+    interactive: AtomicBool,
 }
 
 impl IslandController {
@@ -34,8 +33,7 @@ impl IslandController {
             edit_mode: AtomicBool::new(false),
             hover: AtomicBool::new(false),
             hold_ms: AtomicU64::new(700),
-            browser_open: AtomicBool::new(false),
-            browser_rect: Mutex::new(None),
+            interactive: AtomicBool::new(false),
         })
     }
 
@@ -53,27 +51,8 @@ impl IslandController {
         self.edit_mode.store(edit, Ordering::Relaxed);
     }
 
-    pub fn set_browser_open(&self, open: bool) {
-        self.browser_open.store(open, Ordering::Relaxed);
-        if !open {
-            if let Ok(mut r) = self.browser_rect.lock() {
-                *r = None;
-            }
-        }
-    }
-
-    pub fn is_browser_open(&self) -> bool {
-        self.browser_open.load(Ordering::Relaxed)
-    }
-
-    pub fn set_browser_rect(&self, rect: IslandRect) {
-        if let Ok(mut r) = self.browser_rect.lock() {
-            *r = Some(rect);
-        }
-    }
-
-    pub fn browser_rect(&self) -> Option<IslandRect> {
-        self.browser_rect.lock().ok().and_then(|r| *r)
+    pub fn set_interactive(&self, on: bool) {
+        self.interactive.store(on, Ordering::Relaxed);
     }
 }
 
@@ -126,22 +105,11 @@ pub fn spawn_overlay_visibility(app: AppHandle) {
                         None => true,
                     };
                     if last != Some(visible) {
-                        let browser_open = app
-                            .try_state::<crate::hub::AppState>()
-                            .map(|s| s.input.is_browser_open())
-                            .unwrap_or(false);
                         if let Some(w) = app.get_webview_window("overlay") {
                             if visible {
                                 let _ = w.show();
                             } else {
                                 let _ = w.hide();
-                            }
-                        }
-                        if let Some(b) = app.get_webview_window("browser") {
-                            if visible && browser_open {
-                                let _ = b.show();
-                            } else {
-                                let _ = b.hide();
                             }
                         }
                         last = Some(visible);
@@ -178,6 +146,19 @@ pub fn spawn(app: AppHandle, ctrl: Arc<IslandController>) {
 
                     let rect = ctrl.rect.lock().ok().and_then(|r| *r);
                     let edit = ctrl.edit_mode.load(Ordering::Relaxed);
+                    // While an interactive panel (search) is open the overlay window
+                    // receives mouse input itself; global hover/hold polling pauses.
+                    if ctrl.interactive.load(Ordering::Relaxed) {
+                        if ctrl.hover.swap(false, Ordering::Relaxed) {
+                            emit_hover(&app, false);
+                        }
+                        if holding {
+                            holding = false;
+                            emit_hold(&app, "cancel", 0.0);
+                        }
+                        prev_down = false;
+                        continue;
+                    }
                     let Some(rect) = rect else {
                         if ctrl.hover.swap(false, Ordering::Relaxed) {
                             emit_hover(&app, false);
@@ -199,24 +180,13 @@ pub fn spawn(app: AppHandle, ctrl: Arc<IslandController>) {
                         false
                     };
 
-                    let browser_open = ctrl.browser_open.load(Ordering::Relaxed);
-                    if browser_open && down && !prev_down {
-                        let brect = ctrl.browser_rect.lock().ok().and_then(|r| *r);
-                        let inside_browser = ok
-                            && brect
-                                .map(|r| inside((pt.x, pt.y), &r))
-                                .unwrap_or(false);
-                        if !inside_browser {
-                            let _ = app.emit("browser-close", ());
-                        }
-                    }
-
+                    let hold_enabled = !ctrl.interactive.load(Ordering::Relaxed);
                     if over != ctrl.hover.load(Ordering::Relaxed) {
                         ctrl.hover.store(over, Ordering::Relaxed);
                         emit_hover(&app, over);
                     }
 
-                    if over && down && !prev_down && !holding && !browser_open {
+                    if over && down && !prev_down && !holding && hold_enabled {
                         holding = true;
                         hold_start = Instant::now();
                         emit_hold(&app, "start", 0.0);

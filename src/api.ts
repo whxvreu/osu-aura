@@ -2,8 +2,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   Diag,
+  DownloadUpdate,
   IslandHoldEvent,
   MapMedia,
+  OAuthStatus,
+  OsuSearchResult,
   Snapshot,
 } from "./types";
 import * as mock from "./mock";
@@ -71,36 +74,88 @@ export async function setHoldMs(ms: number): Promise<void> {
   }
 }
 
-export async function openBrowser(): Promise<void> {
+export async function setOverlayInteractive(on: boolean): Promise<void> {
   if (!IS_TAURI) return;
   try {
-    await invoke("open_browser");
+    await invoke("set_overlay_interactive", { on });
   } catch {
     // ignored
   }
 }
 
-export async function closeBrowser(): Promise<void> {
+export async function oauthStatus(): Promise<OAuthStatus> {
+  if (!IS_TAURI) {
+    return {
+      hasCredentials: true,
+      loggedIn: true,
+      username: "vibecoddd",
+      userId: 2,
+      authorizing: false,
+      clientId: "",
+      hasSecret: true,
+    };
+  }
+  return invoke<OAuthStatus>("oauth_status");
+}
+
+export async function oauthSaveCredentials(
+  clientId: string,
+  clientSecret: string,
+): Promise<OAuthStatus> {
+  if (!IS_TAURI) return oauthStatus();
+  return invoke<OAuthStatus>("oauth_save_credentials", { clientId, clientSecret });
+}
+
+export async function oauthLogin(): Promise<void> {
   if (!IS_TAURI) return;
+  await invoke("oauth_login");
+}
+
+export async function oauthLogout(): Promise<void> {
+  if (!IS_TAURI) return;
+  await invoke("oauth_logout");
+}
+
+export async function openUrl(url: string): Promise<void> {
+  if (!IS_TAURI) {
+    window.open(url, "_blank", "noopener,noreferrer");
+    return;
+  }
   try {
-    await invoke("close_browser");
+    await invoke("open_url", { url });
   } catch {
     // ignored
   }
 }
 
-export async function setBrowserRect(rect: CssRect, dpr: number): Promise<void> {
-  if (!IS_TAURI) return;
-  try {
-    await invoke("set_browser_rect", { rect, dpr });
-  } catch {
-    // ignored
-  }
+export async function osuSearch(
+  query: string,
+  status: string,
+  sort: string,
+  cursor: string,
+): Promise<OsuSearchResult> {
+  if (!IS_TAURI) return mock.search(query, status);
+  return invoke<OsuSearchResult>("osu_search", { query, status, sort, cursor });
 }
 
-export async function onBrowserClose(cb: () => void): Promise<Unsub> {
+export async function osuDownload(setId: number): Promise<void> {
+  if (!IS_TAURI) return;
+  await invoke("osu_download", { setId });
+}
+
+export async function onOauthChanged(cb: (s: OAuthStatus) => void): Promise<Unsub> {
   if (!IS_TAURI) return () => {};
-  return listenTauri<null>("browser-close", () => cb());
+  return listenTauri<OAuthStatus>("oauth-changed", cb);
+}
+
+export async function onOauthError(cb: (msg: string) => void): Promise<Unsub> {
+  if (!IS_TAURI) return () => {};
+  return listenTauri<string>("oauth-error", cb);
+}
+
+export async function onOsuDownload(cb: (u: DownloadUpdate) => void): Promise<Unsub> {
+  if (!IS_TAURI) return () => {};
+  return listenTauri<DownloadUpdate>("osu-download", cb);
 }
 
 export async function setUid(uid: string | null): Promise<number | null> {
@@ -164,10 +219,17 @@ export const api = {
   setEditMode,
   setDemo,
   setHoldMs,
-  openBrowser,
-  closeBrowser,
-  setBrowserRect,
-  onBrowserClose,
+  setOverlayInteractive,
+  oauthStatus,
+  oauthSaveCredentials,
+  oauthLogin,
+  oauthLogout,
+  openUrl,
+  osuSearch,
+  osuDownload,
+  onOauthChanged,
+  onOauthError,
+  onOsuDownload,
   setUid,
   setName,
   reportIslandRect,

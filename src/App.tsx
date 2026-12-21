@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -39,8 +40,36 @@ interface Guides {
   h: number | null;
 }
 
-const ALIGN_THRESHOLD = 7;
+const ALIGN_THRESHOLD = 8;
 
+/** Live modifier state for the edit-mode dragging (Alt = magnets, Shift = axis lock). */
+const modKeys = { alt: false, shift: false };
+
+function installModKeys(): () => void {
+  const sync = (e: KeyboardEvent) => {
+    modKeys.alt = e.altKey;
+    modKeys.shift = e.shiftKey;
+  };
+  const reset = () => {
+    modKeys.alt = false;
+    modKeys.shift = false;
+  };
+  window.addEventListener("keydown", sync, true);
+  window.addEventListener("keyup", sync, true);
+  window.addEventListener("blur", reset);
+  return () => {
+    window.removeEventListener("keydown", sync, true);
+    window.removeEventListener("keyup", sync, true);
+    window.removeEventListener("blur", reset);
+  };
+}
+
+/**
+ * Snaps a dragged widget: optional 20px grid, viewport clamp and — only while
+ * Alt is held (`magnetX` / `magnetY`) — magnetic alignment to screen edges,
+ * screen centre and other widgets' edges/centres. Guides appear only for axes
+ * that actually snapped.
+ */
 function computeSnap(
   id: WidgetId,
   rawX: number,
@@ -50,73 +79,88 @@ function computeSnap(
   H: number,
   pos: Record<WidgetId, Rect>,
   sizes: Record<WidgetId, Size>,
+  visible: Record<WidgetId, boolean>,
+  magnetX: boolean,
+  magnetY: boolean,
+  frozenX: boolean,
+  frozenY: boolean,
 ): { x: number; y: number; guides: Guides } {
   const size = sizes[id];
-  let x = rawX;
-  let y = rawY;
-  if (grid) {
-    x = Math.round(x / GRID) * GRID;
-    y = Math.round(y / GRID) * GRID;
-  }
-  x = Math.max(0, Math.min(W - size.w, x));
-  y = Math.max(0, Math.min(H - size.h, y));
-
-  const vTargets: number[] = [0, W / 2, W];
-  const hTargets: number[] = [0, H / 2, H];
-  for (const other of WIDGET_IDS) {
-    if (other === id) continue;
-    const o = pos[other];
-    const os = sizes[other];
-    vTargets.push(o.x, o.x + os.w / 2, o.x + os.w);
-    hTargets.push(o.y, o.y + os.h / 2, o.y + os.h);
-  }
+  const clampX = (v: number) => Math.max(0, Math.min(W - size.w, v));
+  const clampY = (v: number) => Math.max(0, Math.min(H - size.h, v));
 
   let guideV: number | null = null;
-  let bestDx = ALIGN_THRESHOLD + 0.001;
-  for (const own of [0, size.w / 2, size.w]) {
-    for (const t of vTargets) {
-      const d = Math.abs(x + own - t);
-      if (d < bestDx) {
-        bestDx = d;
-        guideV = t;
-      }
-    }
-  }
-  if (guideV != null) {
-    // Choose the own-anchor that matched (closest) and pin it to the target.
-    let best = Infinity;
-    for (const own of [0, size.w / 2, size.w]) {
-      const d = Math.abs(x + own - guideV);
-      if (d < best) {
-        best = d;
-        x = guideV - own;
-      }
-    }
-    x = Math.max(0, Math.min(W - size.w, x));
-  }
-
   let guideH: number | null = null;
-  let bestDy = ALIGN_THRESHOLD + 0.001;
-  for (const own of [0, size.h / 2, size.h]) {
-    for (const t of hTargets) {
-      const d = Math.abs(y + own - t);
-      if (d < bestDy) {
-        bestDy = d;
-        guideH = t;
+
+  const magnetTargets = (magnetX || magnetY) && {
+    v: magnetX
+      ? [0, W / 2, W, ...WIDGET_IDS.flatMap((other) =>
+          other === id || visible[other] === false
+            ? []
+            : [pos[other].x, pos[other].x + sizes[other].w / 2, pos[other].x + sizes[other].w],
+        )]
+      : [],
+    h: magnetY
+      ? [0, H / 2, H, ...WIDGET_IDS.flatMap((other) =>
+          other === id || visible[other] === false
+            ? []
+            : [pos[other].y, pos[other].y + sizes[other].h / 2, pos[other].y + sizes[other].h],
+        )]
+      : [],
+  };
+
+  // Magnets are evaluated on the raw (un-gridded) cursor position so they win
+  // over the grid; without a magnet hit the axis falls back to grid rounding.
+  // The axis locked by Shift keeps the widget's exact origin (no grid rounding).
+  let x = rawX;
+  if (magnetTargets && magnetX) {
+    let best = ALIGN_THRESHOLD + 0.001;
+    let snapped: number | null = null;
+    for (const own of [0, size.w / 2, size.w]) {
+      for (const t of magnetTargets.v) {
+        const d = Math.abs(rawX + own - t);
+        if (d < best) {
+          best = d;
+          snapped = t - own;
+          guideV = t;
+        }
       }
     }
+    if (snapped != null && Math.abs(clampX(snapped) - snapped) < 0.5) {
+      x = snapped;
+    } else {
+      guideV = null;
+      if (grid && !frozenX) x = Math.round(rawX / GRID) * GRID;
+    }
+  } else if (grid && !frozenX) {
+    x = Math.round(rawX / GRID) * GRID;
   }
-  if (guideH != null) {
-    let best = Infinity;
+  x = clampX(x);
+
+  let y = rawY;
+  if (magnetTargets && magnetY) {
+    let best = ALIGN_THRESHOLD + 0.001;
+    let snapped: number | null = null;
     for (const own of [0, size.h / 2, size.h]) {
-      const d = Math.abs(y + own - guideH);
-      if (d < best) {
-        best = d;
-        y = guideH - own;
+      for (const t of magnetTargets.h) {
+        const d = Math.abs(rawY + own - t);
+        if (d < best) {
+          best = d;
+          snapped = t - own;
+          guideH = t;
+        }
       }
     }
-    y = Math.max(0, Math.min(H - size.h, y));
+    if (snapped != null && Math.abs(clampY(snapped) - snapped) < 0.5) {
+      y = snapped;
+    } else {
+      guideH = null;
+      if (grid && !frozenY) y = Math.round(rawY / GRID) * GRID;
+    }
+  } else if (grid && !frozenY) {
+    y = Math.round(rawY / GRID) * GRID;
   }
+  y = clampY(y);
 
   return { x: Math.round(x), y: Math.round(y), guides: { v: guideV, h: guideH } };
 }
@@ -137,6 +181,7 @@ function WidgetShell({ id, editMode, playing, hasMap, resultMode, onGuides, chil
   const visible = useLayout((s) => s.visible[id]);
   const snapGrid = useLayout((s) => s.snapGrid);
   const glow = useLayout((s) => s.glow);
+  const z = useLayout((s) => s.z[id]);
   const bringToFront = useLayout((s) => s.bringToFront);
   const setPos = useLayout((s) => s.setPos);
   const setSize = useLayout((s) => s.setSize);
@@ -150,6 +195,7 @@ function WidgetShell({ id, editMode, playing, hasMap, resultMode, onGuides, chil
     originX: number;
     originY: number;
     moved: boolean;
+    axis: "x" | "y" | null;
   } | null>(null);
   const resize = useRef<{
     pointerId: number;
@@ -177,6 +223,7 @@ function WidgetShell({ id, editMode, playing, hasMap, resultMode, onGuides, chil
       originX: pos.x,
       originY: pos.y,
       moved: false,
+      axis: null,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
     setDragging(true);
@@ -189,9 +236,22 @@ function WidgetShell({ id, editMode, playing, hasMap, resultMode, onGuides, chil
     const dy = e.clientY - d.startY;
     if (!d.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
     d.moved = true;
-    const rawX = d.originX + dx;
-    const rawY = d.originY + dy;
+    let rawX = d.originX + dx;
+    let rawY = d.originY + dy;
+    // Shift locks movement to the dominant axis (picked once per hold).
+    if (modKeys.shift) {
+      if (!d.axis) {
+        if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+          d.axis = Math.abs(dx) >= Math.abs(dy) ? "x" : "y";
+        }
+      }
+      if (d.axis === "x") rawY = d.originY;
+      else if (d.axis === "y") rawX = d.originX;
+    } else {
+      d.axis = null;
+    }
     const st = useLayout.getState();
+    const magnet = modKeys.alt;
     const snapped = computeSnap(
       id,
       rawX,
@@ -201,6 +261,11 @@ function WidgetShell({ id, editMode, playing, hasMap, resultMode, onGuides, chil
       window.innerHeight,
       st.pos,
       st.size,
+      st.visible,
+      magnet && d.axis !== "y",
+      magnet && d.axis !== "x",
+      d.axis === "y",
+      d.axis === "x",
     );
     setPos(id, { x: snapped.x, y: snapped.y });
     onGuides(snapped.guides);
@@ -289,6 +354,7 @@ function WidgetShell({ id, editMode, playing, hasMap, resultMode, onGuides, chil
     transform: `translate3d(${pos.x}px, ${pos.y}px, 0)`,
     width: eff.w,
     height: eff.h,
+    zIndex: dragging || resizing ? 100 + z : z,
   };
   const scaleStyle: CSSProperties = {
     width: eff.w / fit,
@@ -390,6 +456,18 @@ function EditBar({
   const setHoldMs = useLayout((s) => s.setHoldMs);
   const visible = useLayout((s) => s.visible);
   const setVisible = useLayout((s) => s.setVisible);
+  const profiles = useLayout((s) => s.profiles);
+  const profileOrder = useLayout((s) => s.profileOrder);
+  const activeProfile = useLayout((s) => s.activeProfile);
+  const applyProfile = useLayout((s) => s.applyProfile);
+  const createProfile = useLayout((s) => s.createProfile);
+  const overwriteProfile = useLayout((s) => s.overwriteProfile);
+  const renameProfile = useLayout((s) => s.renameProfile);
+  const deleteProfile = useLayout((s) => s.deleteProfile);
+  const [profOpen, setProfOpen] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renameText, setRenameText] = useState("");
 
   useEffect(() => {
     if (!editMode) return;
@@ -398,7 +476,11 @@ function EditBar({
   }, [saved, editMode]);
 
   useEffect(() => {
-    if (!editMode) setLibOpen(false);
+    if (!editMode) {
+      setLibOpen(false);
+      setProfOpen(false);
+      setRenaming(null);
+    }
   }, [editMode]);
 
   if (!editMode) return null;
@@ -440,7 +522,7 @@ function EditBar({
           <div className="ebar__sub">
             {snapshot.demo ? "демо-режим" : snapshot.connected ? "osu! подключён" : "osu! не найден"}
             {diag?.pid ? ` · pid ${diag.pid}` : ""}
-            {" · тяни карточки и уголки, Ctrl+Alt+O — выйти"}
+            {` · профиль «${profiles[activeProfile]?.name ?? "—"}» · Alt — магниты, Shift — ось`}
           </div>
         </div>
       </div>
@@ -471,10 +553,24 @@ function EditBar({
         <button
           type="button"
           className={`ebar__btn ${libOpen ? "is-on" : ""}`}
-          onClick={() => setLibOpen((v) => !v)}
+          onClick={() => {
+            setLibOpen((v) => !v);
+            setProfOpen(false);
+          }}
           aria-expanded={libOpen}
         >
           Библиотека
+        </button>
+        <button
+          type="button"
+          className={`ebar__btn ${profOpen ? "is-on" : ""}`}
+          onClick={() => {
+            setProfOpen((v) => !v);
+            setLibOpen(false);
+          }}
+          aria-expanded={profOpen}
+        >
+          Профили
         </button>
         <button
           type="button"
@@ -576,6 +672,129 @@ function EditBar({
         </div>
       </div>
     )}
+    {profOpen && (
+      <div className="wlib plib">
+        <div className="wlib__head">
+          <div>
+            <div className="wlib__title">Профили раскладки</div>
+            <div className="wlib__sub">
+              Сохраняй позиции, размеры и видимость виджетов для разных задач: игра, стрим, реплеи…
+            </div>
+          </div>
+          <div className="plib__new">
+            <input
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  createProfile(newName, window.innerWidth, window.innerHeight);
+                  setNewName("");
+                }
+              }}
+              placeholder="Название профиля"
+              spellCheck={false}
+            />
+            <button
+              type="button"
+              className="ebar__btn"
+              onClick={() => {
+                createProfile(newName, window.innerWidth, window.innerHeight);
+                setNewName("");
+              }}
+            >
+              Новый из текущей
+            </button>
+          </div>
+        </div>
+        <div className="plib__list">
+          {profileOrder.map((id) => {
+            const p = profiles[id];
+            if (!p) return null;
+            const isActive = id === activeProfile;
+            const shown = WIDGET_IDS.filter((w) => p.visible[w] !== false).length;
+            return (
+              <div key={id} className={`plib__row ${isActive ? "is-active" : ""}`}>
+                <div className="plib__icon" aria-hidden="true">
+                  {isActive ? "●" : "○"}
+                </div>
+                <div className="plib__info">
+                  {renaming === id ? (
+                    <input
+                      className="plib__rename"
+                      autoFocus
+                      value={renameText}
+                      onChange={(e) => setRenameText(e.target.value)}
+                      onBlur={() => {
+                        renameProfile(id, renameText);
+                        setRenaming(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          renameProfile(id, renameText);
+                          setRenaming(null);
+                        } else if (e.key === "Escape") {
+                          setRenaming(null);
+                        }
+                      }}
+                    />
+                  ) : (
+                    <div className="plib__name">
+                      {p.name}
+                      {isActive && <span className="plib__badge">активный</span>}
+                    </div>
+                  )}
+                  <div className="plib__desc">
+                    {shown} из {WIDGET_IDS.length} виджетов · изменения сохраняются автоматически
+                  </div>
+                </div>
+                <div className="plib__actions">
+                  {!isActive && (
+                    <button
+                      type="button"
+                      className="ebar__btn plib__apply"
+                      onClick={() => applyProfile(id, window.innerWidth, window.innerHeight)}
+                    >
+                      Применить
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="ebar__btn"
+                    title="Перезаписать профиль текущей раскладкой"
+                    onClick={() => overwriteProfile(id)}
+                  >
+                    Сохранить текущую
+                  </button>
+                  <button
+                    type="button"
+                    className="ebar__btn"
+                    onClick={() => {
+                      setRenaming(id);
+                      setRenameText(p.name);
+                    }}
+                  >
+                    Переименовать
+                  </button>
+                  <button
+                    type="button"
+                    className="ebar__btn plib__del"
+                    disabled={profileOrder.length <= 1}
+                    title={
+                      profileOrder.length <= 1
+                        ? "Нельзя удалить единственный профиль"
+                        : "Удалить профиль"
+                    }
+                    onClick={() => deleteProfile(id, window.innerWidth, window.innerHeight)}
+                  >
+                    Удалить
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    )}
     </>
   );
 }
@@ -601,6 +820,36 @@ export default function App() {
   const [guides, setGuides] = useState<Guides>({ v: null, h: null });
   const [diag, setDiag] = useState<Diag | null>(null);
   const [ready, setReady] = useState(false);
+  const [promptAuth, setPromptAuth] = useState(false);
+  const handlePromptAuth = useCallback(() => setPromptAuth(false), []);
+
+  // First launch without saved OAuth keys: ask for the key and open the auth page.
+  useEffect(() => {
+    if (!IS_TAURI) return;
+    let alive = true;
+    api
+      .oauthStatus()
+      .then((s) => {
+        if (alive && !s.hasCredentials) setPromptAuth(true);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Alt (magnets) / Shift (axis lock) tracking while dragging widgets.
+  useEffect(() => {
+    const off = installModKeys();
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (!e.altKey) setGuides({ v: null, h: null });
+    };
+    window.addEventListener("keyup", onKeyUp, true);
+    return () => {
+      off();
+      window.removeEventListener("keyup", onKeyUp, true);
+    };
+  }, []);
 
   // Bootstrap: initial snapshot, event subscriptions.
   useEffect(() => {
@@ -717,17 +966,19 @@ export default function App() {
   const resultMode = snapshot.result != null;
   const palette = media?.palette ?? snapshot.palette ?? DEFAULT_PALETTE;
   const lightBg = palette.isDark === false;
-  const rootStyle = useMemo(
-    () =>
-      ({
-        "--accent": palette.accent,
-        "--accent2": palette.accent2,
-        "--tint": palette.tint,
-        "--ink": palette.ink,
-        "--bg-avg": palette.bgAvg,
-      }) as CSSProperties,
-    [palette],
-  );
+  const rootStyle = useMemo(() => {
+    // Light map art: widgets get a dark card tint and light text (no text shadows).
+    const p = lightBg
+      ? { ...palette, ink: "#f7f7fa", tint: "#14141b", bgAvg: "#0b0b10" }
+      : palette;
+    return {
+      "--accent": p.accent,
+      "--accent2": p.accent2,
+      "--tint": p.tint,
+      "--ink": p.ink,
+      "--bg-avg": p.bgAvg,
+    } as CSSProperties;
+  }, [palette, lightBg]);
 
   return (
     <div
@@ -763,7 +1014,7 @@ export default function App() {
       )}
 
       <EditBar snapshot={snapshot} diag={diag} editMode={editMode} />
-      <DynamicIsland />
+      <DynamicIsland promptAuth={promptAuth} onPromptAuthHandled={handlePromptAuth} />
 
       {editMode && <div className="grid-overlay" aria-hidden="true" />}
     </div>

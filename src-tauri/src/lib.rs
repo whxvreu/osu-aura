@@ -1,9 +1,9 @@
-mod browser;
 mod demo;
 mod hub;
 mod input;
 mod model;
 mod osu;
+mod osu_api;
 mod pp_engine;
 mod theme;
 
@@ -120,9 +120,14 @@ pub fn run() {
             hub::set_edit_mode,
             hub::set_demo,
             hub::set_hold_ms,
-            browser::open_browser,
-            browser::close_browser,
-            browser::set_browser_rect,
+            hub::set_overlay_interactive,
+            osu_api::oauth_status,
+            osu_api::oauth_save_credentials,
+            osu_api::oauth_login,
+            osu_api::oauth_logout,
+            osu_api::open_url,
+            osu_api::osu_search,
+            osu_api::osu_download,
             hub::set_uid,
             hub::set_name,
             hub::reload_reader,

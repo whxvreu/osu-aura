@@ -6,6 +6,8 @@ import {
   type IslandHoldEvent,
   type MapInfo,
   type MapMedia,
+  type OsuBeatmapset,
+  type OsuSearchResult,
   type Palette,
   type Snapshot,
 } from "./types";
@@ -20,6 +22,21 @@ const palette: Palette = {
   isDark: true,
   bgAvg: "#2C1B52",
 };
+
+function mockPalette(): Palette {
+  const light =
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).has("light");
+  return light
+    ? {
+        accent: "#c2410c",
+        accent2: "#7c3aed",
+        tint: "#f2ebdf",
+        ink: "#2b2520",
+        isDark: false,
+        bgAvg: "#dcd2c0",
+      }
+    : palette;
+}
 
 const map: MapInfo = {
   key: "demo|synthwave.osu",
@@ -252,7 +269,7 @@ function simulate(now: number): Snapshot {
     player: { name: "vibecoddd", avatar: avatarData },
     gameplay,
     result: null,
-    palette,
+    palette: mockPalette(),
     editMode,
     message: null,
   };
@@ -324,7 +341,7 @@ export function snapshot(): Snapshot {
 }
 export function media(): MapMedia {
   ensureArt();
-  return { key: map.key, bgData, palette };
+  return { key: map.key, bgData, palette: mockPalette() };
 }
 export function diag(): Diag {
   return {
@@ -369,6 +386,69 @@ if (import.meta.env.DEV && typeof window !== "undefined") {
     pointerHover,
     pointerDown,
   };
+}
+
+const mockSets: OsuBeatmapset[] = [
+  {
+    id: 252002,
+    artist: "Kurokotei",
+    title: "Midnight Circuit (Night Drive Mix)",
+    creator: "vibecoddd",
+    status: "ranked",
+    bpm: 174,
+    favourite_count: 4210,
+    play_count: 1184000,
+    ranked_date: "2024-05-11T10:00:00+00:00",
+    beatmaps: [
+      { id: 1, version: "Hard", difficulty_rating: 3.42, mode: "osu", total_length: 154, ar: 7.5, cs: 4 },
+      { id: 2, version: "Insane", difficulty_rating: 5.87, mode: "osu", total_length: 154, ar: 9.4, cs: 4 },
+      { id: 3, version: "Another", difficulty_rating: 6.61, mode: "osu", total_length: 154, ar: 10, cs: 4 },
+    ],
+  },
+  {
+    id: 1083470,
+    artist: "Camellia",
+    title: "Ghost",
+    creator: "Asphyxia",
+    status: "ranked",
+    bpm: 212,
+    favourite_count: 18320,
+    play_count: 4200000,
+    ranked_date: "2021-08-19T08:00:00+00:00",
+    beatmaps: [
+      { id: 4, version: "Reality", difficulty_rating: 6.14, mode: "osu", total_length: 212, ar: 9.7, cs: 4 },
+      { id: 5, version: "Extra", difficulty_rating: 7.02, mode: "osu", total_length: 212, ar: 10, cs: 4 },
+    ],
+  },
+  {
+    id: 774965,
+    artist: "xi",
+    title: "FREEDOM DiVE",
+    creator: "Nakagawa-Kanon",
+    status: "ranked",
+    bpm: 222.22,
+    favourite_count: 29400,
+    play_count: 9600000,
+    ranked_date: "2012-04-05T06:00:00+00:00",
+    beatmaps: [
+      { id: 6, version: "FOUR DIMENSIONS", difficulty_rating: 7.42, mode: "osu", total_length: 130, ar: 10, cs: 4 },
+      { id: 7, version: "Hyper", difficulty_rating: 5.11, mode: "osu", total_length: 130, ar: 9, cs: 4 },
+    ],
+  },
+];
+
+export function search(query: string, status: string): OsuSearchResult {
+  const q = query.trim().toLowerCase();
+  let sets = mockSets.filter(
+    (s) =>
+      (!q ||
+        s.title.toLowerCase().includes(q) ||
+        s.artist.toLowerCase().includes(q) ||
+        s.creator.toLowerCase().includes(q)) &&
+      (!status || status === "ranked" ? true : s.status === status),
+  );
+  if (!sets.length) return { beatmapsets: [] };
+  return { beatmapsets: sets };
 }
 
 // Called from DynamicIsland pointer handlers in browser preview mode.

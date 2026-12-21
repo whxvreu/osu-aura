@@ -44,6 +44,8 @@ pub struct AppState {
     pub pp: Mutex<PpEngine>,
     pub demo: Mutex<Option<Demo>>,
     pub input: Arc<IslandController>,
+    pub oauth: Mutex<crate::osu_api::OAuthData>,
+    pub oauth_path: PathBuf,
 }
 
 impl AppState {
@@ -53,6 +55,8 @@ impl AppState {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        let oauth_path = config_dir.join("oauth.json");
+        let oauth = crate::osu_api::load_oauth(&oauth_path);
         AppState {
             songs_dir: Mutex::new(songs_dir),
             demo_mode: AtomicBool::new(
@@ -73,6 +77,8 @@ impl AppState {
             pp: Mutex::new(PpEngine::default()),
             demo: Mutex::new(None),
             input,
+            oauth: Mutex::new(oauth),
+            oauth_path,
         }
     }
 
@@ -848,7 +854,8 @@ pub fn spawn_state_loop(app: AppHandle) {
                             } else if raw_state.status == 7 {
                                 raw_state.result.as_ref().map(|r| r.mods).unwrap_or(0)
                             } else {
-                                0
+                                // Song select / menu: mods chosen by the player (drop ScoreV2).
+                                raw_state.menu_mods & !(1 << 29)
                             };
                             let mut pp = state.pp.lock().unwrap();
                             if let Some((info, palette)) = prepare_map(
@@ -1097,6 +1104,7 @@ pub fn apply_edit_mode(app: &AppHandle, enabled: bool) {
     let state = app.state::<AppState>();
     state.edit_mode.store(enabled, Ordering::SeqCst);
     state.input.set_edit_mode(enabled);
+    state.input.set_interactive(false);
     if let Some(w) = app.get_webview_window("overlay") {
         let _ = w.set_ignore_cursor_events(!enabled);
         if enabled {
@@ -1105,6 +1113,76 @@ pub fn apply_edit_mode(app: &AppHandle, enabled: bool) {
         }
     }
     let _ = app.emit("edit-mode", enabled);
+}
+
+#[tauri::command]
+pub fn set_overlay_interactive(on: bool, app: AppHandle) {
+    let state = app.state::<AppState>();
+    state.input.set_interactive(on);
+    if let Some(w) = app.get_webview_window("overlay") {
+        let _ = w.set_ignore_cursor_events(!on);
+        if on {
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    }
+    if !on {
+        let edit = state.edit_mode.load(Ordering::Relaxed);
+        if !edit {
+            focus_osu_window();
+        }
+    }
+}
+
+/// Brings the osu! window back to the foreground after the interactive island
+/// panel (map search) captured mouse focus and is then closed.
+pub fn focus_osu_window() {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+            IsWindowVisible, SetForegroundWindow, ShowWindow, SW_RESTORE,
+        };
+        struct Ctx {
+            pid: u32,
+            hwnd: HWND,
+        }
+        unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let ctx = &mut *(lparam as *mut Ctx);
+            if IsWindowVisible(hwnd) == 0 {
+                return 1;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid != ctx.pid {
+                return 1;
+            }
+            let len = GetWindowTextLengthW(hwnd);
+            if len <= 0 {
+                return 1;
+            }
+            let mut buf = vec![0u16; len as usize + 1];
+            let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            let title = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+            if title.to_ascii_lowercase().contains("osu!") {
+                ctx.hwnd = hwnd;
+                return 0;
+            }
+            1
+        }
+        if let Some(pid) = crate::osu::process::find_pid("osu!.exe") {
+            let mut ctx = Ctx {
+                pid,
+                hwnd: std::ptr::null_mut(),
+            };
+            EnumWindows(Some(cb), &mut ctx as *mut Ctx as LPARAM);
+            if !ctx.hwnd.is_null() {
+                let _ = ShowWindow(ctx.hwnd, SW_RESTORE);
+                let _ = SetForegroundWindow(ctx.hwnd);
+            }
+        }
+    }
 }
 
 pub fn set_demo_mode(app: &AppHandle, enabled: bool) {

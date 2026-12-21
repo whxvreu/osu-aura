@@ -1,0 +1,1159 @@
+use crate::hub::AppState;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Manager};
+
+const REDIRECT_URI: &str = "http://127.0.0.1:17372/callback";
+const AUTHORIZE_URL: &str = "https://osu.ppy.sh/oauth/authorize";
+const TOKEN_URL: &str = "https://osu.ppy.sh/oauth/token";
+const API_BASE: &str = "https://osu.ppy.sh/api/v2";
+const OAUTH_SCOPE: &str = "public identify";
+const USER_AGENT: &str = "osu-aura/0.1 (+https://github.com/whxvreu/osu-aura)";
+
+static AUTH_RUNNING: AtomicBool = AtomicBool::new(false);
+static AUTH_CANCEL: AtomicBool = AtomicBool::new(false);
+static AUTH_URL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// Set once Cloudflare blocks a direct HTTP call; all further API calls then go
+/// through a hidden WebView2 window (real Chromium) instead.
+static USE_BRIDGE: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Serialize, Deserialize, Default, Debug)]
+pub struct OAuthData {
+    #[serde(default)]
+    pub client_id: String,
+    #[serde(default)]
+    pub client_secret: String,
+    #[serde(default)]
+    pub access_token: Option<String>,
+    #[serde(default)]
+    pub refresh_token: Option<String>,
+    #[serde(default)]
+    pub expires_at: Option<u64>,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub user_id: Option<u64>,
+}
+
+#[derive(Clone, Serialize, Default, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct OAuthStatus {
+    pub has_credentials: bool,
+    pub logged_in: bool,
+    pub username: Option<String>,
+    pub user_id: Option<u64>,
+    pub authorizing: bool,
+    pub client_id: String,
+    pub has_secret: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadUpdate {
+    set_id: u64,
+    phase: &'static str,
+    received: u64,
+    total: u64,
+    error: Option<String>,
+}
+
+pub fn load_oauth(path: &Path) -> OAuthData {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<OAuthData>(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_oauth(state: &AppState) {
+    let data = state.oauth.lock().map(|d| d.clone()).unwrap_or_default();
+    if let Ok(s) = serde_json::to_string_pretty(&data) {
+        if let Some(parent) = state.oauth_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(&state.oauth_path, s);
+    }
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn status_of(state: &AppState) -> OAuthStatus {
+    let d = state.oauth.lock().map(|d| d.clone()).unwrap_or_default();
+    OAuthStatus {
+        has_credentials: !d.client_id.trim().is_empty() && !d.client_secret.trim().is_empty(),
+        logged_in: d.access_token.is_some() || d.refresh_token.is_some(),
+        username: d.username.clone(),
+        user_id: d.user_id,
+        authorizing: AUTH_RUNNING.load(Ordering::SeqCst),
+        client_id: d.client_id.clone(),
+        has_secret: !d.client_secret.trim().is_empty(),
+    }
+}
+
+fn agent() -> ureq::Agent {
+    let connector = ureq::native_tls::TlsConnector::new().ok();
+    let mut builder = ureq::builder()
+        .timeout(Duration::from_secs(25))
+        .user_agent(USER_AGENT);
+    if let Some(c) = connector {
+        builder = builder.tls_connector(std::sync::Arc::new(c));
+    }
+    builder.build()
+}
+
+fn url_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn url_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        if bytes[i] == b'+' {
+            out.push(b' ');
+        } else {
+            out.push(bytes[i]);
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+pub fn open_in_default_browser(url: &str) {
+    #[cfg(windows)]
+    {
+        shell_open(url);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+}
+
+/// Opens a URL or file with the system default handler (no cmd.exe quoting pitfalls).
+#[cfg(windows)]
+pub fn shell_open(target: &str) {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    let op: Vec<u16> = "open\0".encode_utf16().collect();
+    let file: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            op.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1,
+        );
+    }
+}
+
+fn is_cloudflare_page(body: &str) -> bool {
+    is_cloudflare_text(body)
+}
+
+fn is_cloudflare_text(body: &str) -> bool {
+    let head = &body[..body.len().min(4096)];
+    head.contains("Just a moment")
+        || head.contains("Attention Required")
+        || head.contains("cf-chl")
+        || head.contains("challenge-platform")
+        || head.contains("You have been blocked")
+}
+
+fn read_body(resp: ureq::Response) -> Result<(u16, String, String), String> {
+    let status = resp.status();
+    let ctype = resp.content_type().to_ascii_lowercase();
+    let mut s = String::new();
+    let mut reader = resp.into_reader();
+    reader
+        .by_ref()
+        .take(16 * 1024 * 1024)
+        .read_to_string(&mut s)
+        .map_err(|e| format!("Чтение ответа: {e}"))?;
+    Ok((status, ctype, s))
+}
+
+fn parse_oauth_token(status: u16, body: &str) -> Result<serde_json::Value, String> {
+    let v: serde_json::Value = serde_json::from_str(body)
+        .map_err(|e| format!("Разбор ответа OAuth (HTTP {status}): {e}"))?;
+    if v.get("access_token").is_none() {
+        let msg = v
+            .get("error_description")
+            .or_else(|| v.get("error"))
+            .or_else(|| v.get("message"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("нет access_token");
+        return Err(format!("OAuth: {msg}"));
+    }
+    Ok(v)
+}
+
+fn token_request(app: &AppHandle, form: &[(&str, &str)]) -> Result<serde_json::Value, String> {
+    if !USE_BRIDGE.load(Ordering::Relaxed) {
+        match agent()
+            .post(TOKEN_URL)
+            .set("Accept", "application/json")
+            .send_form(form)
+        {
+            Ok(resp) => {
+                let (status, _ctype, body) = read_body(resp)?;
+                if !is_cloudflare_page(&body) {
+                    return parse_oauth_token(status, &body);
+                }
+            }
+            Err(ureq::Error::Status(code, r)) => {
+                let (_, _, body) = read_body(r).unwrap_or((code, String::new(), String::new()));
+                if !is_cloudflare_page(&body) {
+                    let msg = serde_json::from_str::<serde_json::Value>(&body)
+                        .ok()
+                        .and_then(|v| {
+                            v.get("error_description")
+                                .or_else(|| v.get("error"))
+                                .or_else(|| v.get("hint"))
+                                .and_then(|x| x.as_str())
+                                .map(|s| s.to_string())
+                        })
+                        .unwrap_or_else(|| format!("HTTP {code}"));
+                    return Err(format!("OAuth: {msg}"));
+                }
+            }
+            Err(e) => return Err(format!("Запрос токена: {e}")),
+        }
+        // Cloudflare blocked the plain HTTP client — switch to the Chromium bridge.
+        USE_BRIDGE.store(true, Ordering::Relaxed);
+    }
+    let body = form
+        .iter()
+        .map(|(k, v)| format!("{}={}", url_encode(k), url_encode(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let headers = vec![
+        ("Accept".to_string(), "application/json".to_string()),
+        (
+            "Content-Type".to_string(),
+            "application/x-www-form-urlencoded".to_string(),
+        ),
+    ];
+    let (status, text) = bridge::request(app, TOKEN_URL, "POST", headers, Some(body))?;
+    if is_cloudflare_page(&text) {
+        return Err(
+            "osu! OAuth: Cloudflare не пропустил запрос даже через браузерный движок. Попробуй позже или смени сеть/VPN."
+                .into(),
+        );
+    }
+    parse_oauth_token(status, &text)
+}
+
+fn fetch_me(app: &AppHandle, token: &str) -> (Option<String>, Option<u64>) {
+    let url = format!("{API_BASE}/me");
+    let headers = vec![
+        ("Authorization".to_string(), format!("Bearer {token}")),
+        ("Accept".to_string(), "application/json".to_string()),
+    ];
+    let mut text: Option<String> = None;
+    if !USE_BRIDGE.load(Ordering::Relaxed) {
+        let req = agent()
+            .get(&url)
+            .set("Authorization", &format!("Bearer {token}"))
+            .set("Accept", "application/json");
+        match req.call() {
+            Ok(resp) => {
+                if let Ok((_, _, body)) = read_body(resp) {
+                    if !is_cloudflare_page(&body) {
+                        text = Some(body);
+                    }
+                }
+            }
+            Err(ureq::Error::Status(_, r)) => {
+                if let Ok((_, _, body)) = read_body(r) {
+                    if !is_cloudflare_page(&body) {
+                        text = Some(body);
+                    }
+                }
+            }
+            Err(_) => {}
+        }
+    }
+    if text.is_none() {
+        text = bridge::request(app, &url, "GET", headers, None)
+            .ok()
+            .map(|(_, t)| t);
+    }
+    let Some(body) = text else {
+        return (None, None);
+    };
+    match serde_json::from_str::<serde_json::Value>(&body) {
+        Ok(v) => (
+            v.get("username")
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string()),
+            v.get("id").and_then(|x| x.as_u64()),
+        ),
+        Err(_) => (None, None),
+    }
+}
+
+fn apply_token_response(data: &mut OAuthData, v: &serde_json::Value) {
+    if let Some(tok) = v.get("access_token").and_then(|x| x.as_str()) {
+        data.access_token = Some(tok.to_string());
+    }
+    if let Some(rt) = v.get("refresh_token").and_then(|x| x.as_str()) {
+        data.refresh_token = Some(rt.to_string());
+    }
+    let expires_in = v.get("expires_in").and_then(|x| x.as_u64()).unwrap_or(3600);
+    data.expires_at = Some(now_secs() + expires_in);
+}
+
+/// Returns a valid access token, refreshing it if needed.
+fn ensure_token(app: &AppHandle, state: &AppState, force_refresh: bool) -> Result<String, String> {
+    let data = state.oauth.lock().map(|d| d.clone()).unwrap_or_default();
+    if data.client_id.trim().is_empty() || data.client_secret.trim().is_empty() {
+        return Err("OAuth не настроен: нужны Client ID и Client Secret".into());
+    }
+    if !force_refresh {
+        if let Some(tok) = &data.access_token {
+            let fresh = data.expires_at.map(|e| e > now_secs() + 60).unwrap_or(true);
+            if fresh {
+                return Ok(tok.clone());
+            }
+        }
+    }
+    let Some(refresh) = data.refresh_token.clone() else {
+        return Err("Требуется вход через браузер".into());
+    };
+    let v = token_request(app, &[
+        ("client_id", data.client_id.trim()),
+        ("client_secret", data.client_secret.trim()),
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh.as_str()),
+        ("scope", OAUTH_SCOPE),
+    ])?;
+    let mut updated = data.clone();
+    apply_token_response(&mut updated, &v);
+    if updated.username.is_none() {
+        if let Some(tok) = &updated.access_token {
+            let (name, id) = fetch_me(app, tok);
+            updated.username = name;
+            updated.user_id = id;
+        }
+    }
+    if let Ok(mut guard) = state.oauth.lock() {
+        *guard = updated.clone();
+    }
+    save_oauth(state);
+    updated.access_token.ok_or_else(|| "OAuth: нет токена".into())
+}
+
+fn emit_auth_changed(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let _ = app.emit("oauth-changed", status_of(&state));
+}
+
+fn exchange_code(app: AppHandle, code: String) {
+    let state = app.state::<AppState>();
+    let data = state.oauth.lock().map(|d| d.clone()).unwrap_or_default();
+    let v = match token_request(&app, &[
+        ("client_id", data.client_id.trim()),
+        ("client_secret", data.client_secret.trim()),
+        ("grant_type", "authorization_code"),
+        ("code", code.as_str()),
+        ("redirect_uri", REDIRECT_URI),
+        ("scope", OAUTH_SCOPE),
+    ]) {
+        Ok(v) => v,
+        Err(e) => {
+            AUTH_RUNNING.store(false, Ordering::SeqCst);
+            let _ = app.emit("oauth-error", e);
+            emit_auth_changed(&app);
+            return;
+        }
+    };
+    let mut updated = data.clone();
+    apply_token_response(&mut updated, &v);
+    if let Some(tok) = &updated.access_token {
+        let (name, id) = fetch_me(&app, tok);
+        updated.username = name;
+        updated.user_id = id;
+    }
+    if let Ok(mut guard) = state.oauth.lock() {
+        *guard = updated;
+    }
+    save_oauth(&state);
+    AUTH_RUNNING.store(false, Ordering::SeqCst);
+    emit_auth_changed(&app);
+}
+
+fn respond(stream: &mut std::net::TcpStream, status: &str, html: &str) {
+    let body = format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Aura</title></head><body style=\"margin:0;background:#0b0b0f;color:#fff;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center\"><div><h2 style=\"margin:0 0 8px\">osu! Aura</h2><p style=\"margin:0 0 18px;color:rgba(255,255,255,.65)\">{html}</p><button onclick=\"window.close()\" style=\"padding:9px 18px;border-radius:10px;border:0;background:#0a84ff;color:#fff;font-weight:600;cursor:pointer\">Закрыть вкладку</button></div></body></html>"
+    );
+    let head = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(body.as_bytes());
+    let _ = stream.flush();
+}
+
+fn spawn_callback_listener(app: AppHandle, expected_state: String) {
+    let listener = match TcpListener::bind(("127.0.0.1", 17372)) {
+        Ok(l) => l,
+        Err(e) => {
+            AUTH_RUNNING.store(false, Ordering::SeqCst);
+            let _ = app.emit("oauth-error", format!("Не удалось открыть порт 17372: {e}"));
+            emit_auth_changed(&app);
+            return;
+        }
+    };
+    let _ = listener.set_nonblocking(true);
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        loop {
+            if AUTH_CANCEL.load(Ordering::SeqCst) || started.elapsed() > Duration::from_secs(300) {
+                AUTH_RUNNING.store(false, Ordering::SeqCst);
+                let _ = app.emit("oauth-error", "Время ожидания входа истекло".to_string());
+                emit_auth_changed(&app);
+                return;
+            }
+            match listener.accept() {
+                Ok((mut stream, _addr)) => {
+                    let mut buf = [0u8; 8192];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let first = req.lines().next().unwrap_or("");
+                    let path = first.split_whitespace().nth(1).unwrap_or("");
+                    if !path.starts_with("/callback") {
+                        respond(&mut stream, "404 Not Found", "Неизвестный путь.");
+                        continue;
+                    }
+                    let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+                    let mut code: Option<String> = None;
+                    let mut state: Option<String> = None;
+                    let mut error: Option<String> = None;
+                    for pair in query.split('&') {
+                        if let Some((k, v)) = pair.split_once('=') {
+                            let v = url_decode(v);
+                            match k {
+                                "code" => code = Some(v),
+                                "state" => state = Some(v),
+                                "error" => error = Some(v),
+                                "error_description" => error = Some(v),
+                                _ => {}
+                            }
+                        }
+                    }
+                    if let Some(e) = error {
+                        respond(
+                            &mut stream,
+                            "200 OK",
+                            "Вход отменён или отклонён. Вкладку можно закрыть.",
+                        );
+                        AUTH_RUNNING.store(false, Ordering::SeqCst);
+                        let _ = app.emit("oauth-error", format!("osu! отклонил вход: {e}"));
+                        emit_auth_changed(&app);
+                        return;
+                    }
+                    if state.as_deref() != Some(expected_state.as_str()) {
+                        respond(&mut stream, "400 Bad Request", "Неверный state.");
+                        continue;
+                    }
+                    if let Some(code) = code {
+                        respond(
+                            &mut stream,
+                            "200 OK",
+                            "Авторизация завершена — можно закрыть вкладку и вернуться в osu!.",
+                        );
+                        exchange_code(app.clone(), code);
+                        return;
+                    }
+                    respond(&mut stream, "400 Bad Request", "В ответе нет кода авторизации.");
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(60));
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(120)),
+            }
+        }
+    });
+}
+
+#[tauri::command]
+pub fn oauth_status(state: tauri::State<'_, AppState>) -> OAuthStatus {
+    status_of(&state)
+}
+
+#[tauri::command]
+pub fn oauth_save_credentials(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    client_id: String,
+    client_secret: String,
+) -> OAuthStatus {
+    let cid = client_id.trim().to_string();
+    let mut csec = client_secret.trim().to_string();
+    {
+        let mut data = state.oauth.lock().unwrap();
+        // An empty secret means "keep the already saved one".
+        if csec.is_empty() && !data.client_secret.trim().is_empty() {
+            csec = data.client_secret.clone();
+        }
+        if data.client_id != cid || data.client_secret != csec {
+            *data = OAuthData {
+                client_id: cid,
+                client_secret: csec,
+                ..Default::default()
+            };
+        }
+    }
+    save_oauth(&state);
+    let st = status_of(&state);
+    let _ = app.emit("oauth-changed", st.clone());
+    st
+}
+
+#[tauri::command]
+pub fn oauth_login(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let data = state.oauth.lock().map(|d| d.clone()).unwrap_or_default();
+    if data.client_id.trim().is_empty() || data.client_secret.trim().is_empty() {
+        return Err("Сначала сохраните Client ID и Client Secret".into());
+    }
+    if AUTH_RUNNING.load(Ordering::SeqCst) {
+        // A login attempt is already waiting: just re-open the same page.
+        if let Ok(guard) = AUTH_URL.lock() {
+            if let Some(url) = guard.as_deref() {
+                open_in_default_browser(url);
+                return Ok(());
+            }
+        }
+        return Err("Уже ожидаем вход в браузере — заверши его в открытой вкладке.".into());
+    }
+    AUTH_CANCEL.store(false, Ordering::SeqCst);
+    let nonce = format!("{:x}{:x}", now_secs(), std::process::id());
+    let url = format!(
+        "{AUTHORIZE_URL}?client_id={}&redirect_uri={}&response_type=code&scope={}&state={}",
+        url_encode(data.client_id.trim()),
+        url_encode(REDIRECT_URI),
+        url_encode(OAUTH_SCOPE),
+        url_encode(&nonce)
+    );
+    if let Ok(mut guard) = AUTH_URL.lock() {
+        *guard = Some(url.clone());
+    }
+    spawn_callback_listener(app.clone(), nonce);
+    open_in_default_browser(&url);
+    let _ = app.emit("oauth-changed", status_of(&state));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn oauth_logout(app: AppHandle, state: tauri::State<'_, AppState>) {
+    {
+        let mut data = state.oauth.lock().unwrap();
+        data.access_token = None;
+        data.refresh_token = None;
+        data.expires_at = None;
+        data.username = None;
+        data.user_id = None;
+    }
+    save_oauth(&state);
+    emit_auth_changed(&app);
+}
+
+#[tauri::command]
+pub fn open_url(url: String) -> Result<(), String> {
+    let u = url.trim();
+    if !(u.starts_with("https://") || u.starts_with("http://")) {
+        return Err("Разрешены только http/https ссылки".into());
+    }
+    open_in_default_browser(u);
+    Ok(())
+}
+
+fn parse_api_response(status: u16, body: &str) -> Result<serde_json::Value, String> {
+    if is_cloudflare_page(body) {
+        return Err("CLOUDFLARE".into());
+    }
+    let v: serde_json::Value = serde_json::from_str(body)
+        .map_err(|e| format!("Разбор JSON (HTTP {status}): {e}"))?;
+    if status == 401 {
+        return Err("UNAUTHORIZED".into());
+    }
+    if status >= 400 {
+        let msg = v
+            .get("error")
+            .or_else(|| v.get("message"))
+            .and_then(|x| x.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| format!("HTTP {status}"));
+        return Err(format!("osu! API: {msg}"));
+    }
+    Ok(v)
+}
+
+fn search_request(
+    app: &AppHandle,
+    state: &AppState,
+    query: &str,
+    status: &str,
+    sort: &str,
+    cursor: &str,
+    force_refresh: bool,
+) -> Result<serde_json::Value, String> {
+    let token = ensure_token(app, state, force_refresh)?;
+    let mut url = format!("{API_BASE}/beatmapsets/search?m=0&nsfw=false");
+    if !query.trim().is_empty() {
+        url.push_str("&q=");
+        url.push_str(&url_encode(query.trim()));
+    }
+    if !status.is_empty() {
+        url.push_str("&s=");
+        url.push_str(&url_encode(status));
+    }
+    if !sort.is_empty() {
+        url.push_str("&sort=");
+        url.push_str(&url_encode(sort));
+    }
+    if !cursor.is_empty() {
+        url.push_str("&cursor_string=");
+        url.push_str(&url_encode(cursor));
+    }
+    let headers = vec![
+        ("Authorization".to_string(), format!("Bearer {token}")),
+        ("Accept".to_string(), "application/json".to_string()),
+    ];
+    if !USE_BRIDGE.load(Ordering::Relaxed) {
+        match agent()
+            .get(&url)
+            .set("Authorization", &format!("Bearer {token}"))
+            .set("Accept", "application/json")
+            .call()
+        {
+            Ok(r) => {
+                let (st, _, body) = read_body(r)?;
+                match parse_api_response(st, &body) {
+                    Err(e) if e == "CLOUDFLARE" => {
+                        USE_BRIDGE.store(true, Ordering::Relaxed);
+                    }
+                    other => return other,
+                }
+            }
+            Err(ureq::Error::Status(code, r)) => {
+                let (_, _, body) =
+                    read_body(r).unwrap_or((code, String::new(), String::new()));
+                match parse_api_response(code, &body) {
+                    Err(e) if e == "CLOUDFLARE" => {
+                        USE_BRIDGE.store(true, Ordering::Relaxed);
+                    }
+                    other => return other,
+                }
+            }
+            Err(e) => return Err(format!("Сеть: {e}")),
+        }
+    }
+    let (st, text) = bridge::request(app, &url, "GET", headers, None)?;
+    if is_cloudflare_page(&text) {
+        return Err(
+            "osu! API: Cloudflare не пропустил запрос даже через браузерный движок. Попробуй позже или смени сеть/VPN."
+                .into(),
+        );
+    }
+    parse_api_response(st, &text)
+}
+
+#[tauri::command]
+pub async fn osu_search(
+    app: AppHandle,
+    query: String,
+    status: String,
+    sort: String,
+    cursor: String,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        match search_request(&app, &state, &query, &status, &sort, &cursor, false) {
+            Err(e) if e == "UNAUTHORIZED" => {
+                search_request(&app, &state, &query, &status, &sort, &cursor, true)
+            }
+            other => other,
+        }
+    })
+    .await
+    .map_err(|e| format!("search task: {e}"))?
+}
+
+fn emit_download(app: &AppHandle, update: DownloadUpdate) {
+    let _ = app.emit("osu-download", update);
+}
+
+fn download_impl(app: AppHandle, set_id: u64) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let token = ensure_token(&app, &state, false).ok();
+    let dir = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("Downloads")
+        .join("Aura");
+    fs::create_dir_all(&dir).map_err(|e| format!("Папка загрузок: {e}"))?;
+    let path = dir.join(format!("{set_id}.osz"));
+
+    // Direct mirrors that serve the .osz without a web session; the official
+    // endpoint is tried first when an OAuth token is available.
+    let mut urls: Vec<String> = Vec::new();
+    if let Some(tok) = &token {
+        urls.push(format!(
+            "https://osu.ppy.sh/beatmapsets/{set_id}/download?access_token={}",
+            url_encode(tok)
+        ));
+    }
+    urls.push(format!("https://osu.direct/api/d/{set_id}"));
+    urls.push(format!("https://catboy.best/d/{set_id}"));
+
+    let client = agent();
+    let mut last_err = String::from("не удалось скачать карту");
+    for url in &urls {
+        let resp = match client
+            .get(url)
+            .set("Accept", "application/octet-stream, */*")
+            .call()
+        {
+            Ok(r) => r,
+            Err(ureq::Error::Status(code, _)) => {
+                last_err = format!("HTTP {code}");
+                continue;
+            }
+            Err(e) => {
+                last_err = format!("{e}");
+                continue;
+            }
+        };
+        let ctype = resp.content_type().to_ascii_lowercase();
+        if ctype.contains("text/html") || ctype.contains("application/json") {
+            last_err = "сервер вернул страницу вместо .osz".into();
+            continue;
+        }
+        let total = resp
+            .header("Content-Length")
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        let mut reader = resp.into_reader();
+        let mut buf = [0u8; 64 * 1024];
+        let mut received = 0u64;
+        let mut file: Option<fs::File> = None;
+        let mut last_emit = Instant::now();
+        let mut bad = false;
+        loop {
+            let n = match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) => {
+                    last_err = format!("Чтение: {e}");
+                    bad = true;
+                    break;
+                }
+            };
+            if received == 0 && !(n >= 4 && &buf[..4] == b"PK\x03\x04") {
+                last_err = "сервер вернул не .osz".into();
+                bad = true;
+                break;
+            }
+            if file.is_none() {
+                match fs::File::create(&path) {
+                    Ok(f) => file = Some(f),
+                    Err(e) => return Err(format!("Файл: {e}")),
+                }
+            }
+            if let Some(f) = file.as_mut() {
+                if let Err(e) = f.write_all(&buf[..n]) {
+                    return Err(format!("Запись: {e}"));
+                }
+            }
+            received += n as u64;
+            if last_emit.elapsed() >= Duration::from_millis(120) {
+                emit_download(
+                    &app,
+                    DownloadUpdate {
+                        set_id,
+                        phase: "downloading",
+                        received,
+                        total,
+                        error: None,
+                    },
+                );
+                last_emit = Instant::now();
+            }
+        }
+        if bad || received < 1000 {
+            drop(file);
+            let _ = fs::remove_file(&path);
+            if !bad {
+                last_err = "файл пустой".into();
+            }
+            continue;
+        }
+        drop(file);
+        emit_download(
+            &app,
+            DownloadUpdate {
+                set_id,
+                phase: "importing",
+                received,
+                total: if total > 0 { total } else { received },
+                error: None,
+            },
+        );
+        let launched = crate::hub::discover_osu_dir()
+            .map(|d| d.join("osu!.exe"))
+            .filter(|exe| exe.is_file())
+            .and_then(|exe| {
+                std::process::Command::new(exe)
+                    .arg(&path)
+                    .spawn()
+                    .ok()
+            })
+            .is_some();
+        if !launched {
+            #[cfg(windows)]
+            shell_open(&path.to_string_lossy());
+        }
+        emit_download(
+            &app,
+            DownloadUpdate {
+                set_id,
+                phase: "done",
+                received,
+                total: if total > 0 { total } else { received },
+                error: None,
+            },
+        );
+        return Ok(());
+    }
+    Err(last_err)
+}
+
+#[tauri::command]
+pub fn osu_download(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    set_id: u64,
+) -> Result<(), String> {
+    // Validate auth synchronously so the UI gets immediate feedback; when the
+    // OAuth token is unavailable the public mirrors can still serve the file.
+    let _ = ensure_token(&app, &state, false).ok();
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = download_impl(app2.clone(), set_id) {
+            emit_download(
+                &app2,
+                DownloadUpdate {
+                    set_id,
+                    phase: "error",
+                    received: 0,
+                    total: 0,
+                    error: Some(e),
+                },
+            );
+        }
+    });
+    Ok(())
+}
+
+/// Chromium transport for osu! API calls that Cloudflare blocks for plain HTTP
+/// clients. A hidden WebView2 window loads `https://osu.ppy.sh/` (a real browser
+/// origin with normal cookies/JS), executes the request via `fetch`, and returns
+/// the body to a local callback listener by navigating to `127.0.0.1:17373/xport`.
+mod bridge {
+    use super::{is_cloudflare_page, url_decode};
+    use base64::Engine;
+    use std::collections::HashMap;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::mpsc::{self, Receiver, Sender};
+    use std::sync::{Arc, Mutex, OnceLock};
+    use std::time::Duration;
+    use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+    type Pending = Arc<Mutex<HashMap<u64, Sender<Result<(u16, String), String>>>>>;
+
+    struct Job {
+        id: u64,
+        url: String,
+        method: String,
+        headers: Vec<(String, String)>,
+        body: Option<String>,
+    }
+
+    struct Bridge {
+        jobs: Sender<Job>,
+        pending: Pending,
+        next_id: AtomicU64,
+    }
+
+    static BRIDGE: OnceLock<Bridge> = OnceLock::new();
+
+    fn json(s: &str) -> String {
+        serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
+    }
+
+    fn build_js(job: &Job) -> String {
+        let headers = job
+            .headers
+            .iter()
+            .map(|(k, v)| format!("{}: {}", json(k), json(v)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let body = match &job.body {
+            Some(b) => json(b),
+            None => "undefined".into(),
+        };
+        let opts = format!(
+            "{{method:{},headers:{{{}}},body:{},credentials:'include'}}",
+            json(&job.method),
+            headers,
+            body
+        );
+        format!(
+            "(function(){{var id={id};var base='http://127.0.0.1:17373/xport?id='+id;fetch({url},{opts}).then(function(r){{return r.text().then(function(t){{return {{s:r.status,t:t}};}});}}).then(function(x){{location.href=base+'&status='+x.s+'&body='+encodeURIComponent(btoa(unescape(encodeURIComponent(x.t))));}}).catch(function(e){{location.href=base+'&err='+encodeURIComponent(String(e&&e.message||e));}});}})();",
+            id = job.id,
+            url = json(&job.url),
+            opts = opts,
+        )
+    }
+
+    fn spawn_listener(pending: Pending, done: Sender<u64>) {
+        std::thread::spawn(move || {
+            let listener = match TcpListener::bind(("127.0.0.1", 17373)) {
+                Ok(l) => l,
+                Err(_) => return,
+            };
+            let _ = listener.set_nonblocking(true);
+            loop {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+                        let mut data: Vec<u8> = Vec::new();
+                        let mut buf = [0u8; 32768];
+                        loop {
+                            match stream.read(&mut buf) {
+                                Ok(0) => break,
+                                Ok(n) => {
+                                    data.extend_from_slice(&buf[..n]);
+                                    if data.windows(4).any(|w| w == b"\r\n\r\n") || data.len() > 12 * 1024 * 1024 {
+                                        break;
+                                    }
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                        let req = String::from_utf8_lossy(&data);
+                        let first = req.lines().next().unwrap_or("");
+                        let path = first.split_whitespace().nth(1).unwrap_or("");
+                        if !path.starts_with("/xport") {
+                            let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                            continue;
+                        }
+                        let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+                        let mut id: u64 = 0;
+                        let mut status: u16 = 0;
+                        let mut body = String::new();
+                        let mut err: Option<String> = None;
+                        for pair in query.split('&') {
+                            if let Some((k, v)) = pair.split_once('=') {
+                                let v = url_decode(v);
+                                match k {
+                                    "id" => id = v.parse().unwrap_or(0),
+                                    "status" => status = v.parse().unwrap_or(0),
+                                    "body" => {
+                                        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(v.as_bytes()) {
+                                            body = String::from_utf8_lossy(&bytes).to_string();
+                                        }
+                                    }
+                                    "err" => err = Some(v),
+                                    _ => {}
+                                }
+                            }
+                        }
+                        if id != 0 {
+                            let tx = pending.lock().ok().and_then(|mut p| p.remove(&id));
+                            if let Some(tx) = tx {
+                                let _ = tx.send(match err {
+                                    Some(e) => Err(format!("Браузерный мост: {e}")),
+                                    None => Ok((status, body)),
+                                });
+                            }
+                            let _ = done.send(id);
+                        }
+                        let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        let _ = stream.flush();
+                    }
+                    Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(12));
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(80)),
+                }
+            }
+        });
+    }
+
+    fn ensure_window(app: &AppHandle) -> Result<WebviewWindow, String> {
+        if let Some(w) = app.get_webview_window("api-bridge") {
+            return Ok(w);
+        }
+        let app2 = app.clone();
+        let (tx, rx) = mpsc::channel::<Result<(), String>>();
+        app.run_on_main_thread(move || {
+            let res = if app2.get_webview_window("api-bridge").is_some() {
+                Ok(())
+            } else {
+                "https://osu.ppy.sh/"
+                    .parse()
+                    .map_err(|e| format!("url: {e}"))
+                    .and_then(|url| {
+                        WebviewWindowBuilder::new(&app2, "api-bridge", WebviewUrl::External(url))
+                            .title("Aura API bridge")
+                            .visible(false)
+                            .decorations(false)
+                            .skip_taskbar(true)
+                            .shadow(false)
+                            .build()
+                            .map(|_| ())
+                            .map_err(|e| format!("bridge window: {e}"))
+                    })
+            };
+            let _ = tx.send(res);
+        })
+        .map_err(|e| format!("main thread: {e}"))?;
+        rx.recv_timeout(Duration::from_secs(12))
+            .map_err(|_| "bridge window timeout".to_string())??;
+        for _ in 0..60 {
+            if let Some(w) = app.get_webview_window("api-bridge") {
+                return Ok(w);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Err("bridge window not ready".into())
+    }
+
+    fn spawn_worker(app: AppHandle, rx: Receiver<Job>, done_rx: Receiver<u64>) {
+        std::thread::spawn(move || {
+            let mut first = true;
+            while let Ok(job) = rx.recv() {
+                let win = match ensure_window(&app) {
+                    Ok(w) => w,
+                    Err(e) => {
+                        let tx = BRIDGE
+                            .get()
+                            .and_then(|b| b.pending.lock().ok().and_then(|mut p| p.remove(&job.id)));
+                        if let Some(tx) = tx {
+                            let _ = tx.send(Err(e));
+                        }
+                        let _ = done_rx.try_recv();
+                        continue;
+                    }
+                };
+                if let Ok(url) = "https://osu.ppy.sh/".parse() {
+                    let _ = win.navigate(url);
+                }
+                std::thread::sleep(Duration::from_millis(if first { 1900 } else { 1300 }));
+                first = false;
+                while done_rx.try_recv().is_ok() {}
+                let _ = win.eval(&build_js(&job));
+                // Keep the page on the response until the callback has arrived.
+                let _ = done_rx.recv_timeout(Duration::from_secs(16));
+            }
+        });
+    }
+
+    pub fn request(
+        app: &AppHandle,
+        url: &str,
+        method: &str,
+        headers: Vec<(String, String)>,
+        body: Option<String>,
+    ) -> Result<(u16, String), String> {
+        let b = BRIDGE.get_or_init(|| {
+            let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
+            let (jobs_tx, jobs_rx) = mpsc::channel::<Job>();
+            let (done_tx, done_rx) = mpsc::channel::<u64>();
+            spawn_listener(pending.clone(), done_tx);
+            spawn_worker(app.clone(), jobs_rx, done_rx);
+            Bridge {
+                jobs: jobs_tx,
+                pending,
+                next_id: AtomicU64::new(1),
+            }
+        });
+        let mut last = String::from("браузерный мост не ответил");
+        for attempt in 0..3 {
+            let id = b.next_id.fetch_add(1, Ordering::SeqCst);
+            let (tx, rx) = mpsc::channel();
+            b.pending
+                .lock()
+                .map_err(|_| "bridge lock".to_string())?
+                .insert(id, tx);
+            if b.jobs
+                .send(Job {
+                    id,
+                    url: url.to_string(),
+                    method: method.to_string(),
+                    headers: headers.clone(),
+                    body: body.clone(),
+                })
+                .is_err()
+            {
+                return Err("Очередь браузерного моста недоступна".into());
+            }
+            match rx.recv_timeout(Duration::from_secs(24)) {
+                Ok(Ok((status, text))) => {
+                    if is_cloudflare_page(&text) && attempt < 2 {
+                        last = "Cloudflare challenge".into();
+                        std::thread::sleep(Duration::from_millis(900));
+                        continue;
+                    }
+                    return Ok((status, text));
+                }
+                Ok(Err(e)) => {
+                    last = e;
+                    if attempt < 2 {
+                        std::thread::sleep(Duration::from_millis(500));
+                        continue;
+                    }
+                }
+                Err(_) => {
+                    if let Ok(mut p) = b.pending.lock() {
+                        p.remove(&id);
+                    }
+                    last = "таймаут браузерного моста".into();
+                }
+            }
+        }
+        Err(last)
+    }
+}

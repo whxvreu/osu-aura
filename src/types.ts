@@ -126,6 +126,55 @@ export interface IslandHoldEvent {
   progress: number;
 }
 
+export interface OAuthStatus {
+  hasCredentials: boolean;
+  loggedIn: boolean;
+  username: string | null;
+  userId: number | null;
+  authorizing: boolean;
+  clientId: string;
+  hasSecret: boolean;
+}
+
+export interface DownloadUpdate {
+  setId: number;
+  phase: "downloading" | "importing" | "done" | "error";
+  received: number;
+  total: number;
+  error: string | null;
+}
+
+export interface OsuBeatmap {
+  id: number;
+  version: string;
+  difficulty_rating: number;
+  mode: string;
+  ar?: number;
+  cs?: number;
+  drain?: number;
+  total_length?: number;
+  hit_length?: number;
+}
+
+export interface OsuBeatmapset {
+  id: number;
+  artist: string;
+  title: string;
+  creator: string;
+  status: string;
+  covers?: { list?: string; card?: string; cover?: string; slimcover?: string };
+  bpm?: number;
+  favourite_count?: number;
+  play_count?: number;
+  ranked_date?: string | null;
+  beatmaps?: OsuBeatmap[];
+}
+
+export interface OsuSearchResult {
+  beatmapsets: OsuBeatmapset[];
+  cursor_string?: string | null;
+}
+
 export const DEFAULT_PALETTE: Palette = {
   accent: "#0A84FF",
   accent2: "#5E5CE6",

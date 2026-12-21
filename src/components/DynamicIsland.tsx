@@ -2,26 +2,19 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { api, IS_TAURI, mockPointer } from "../api";
 import { clamp, fmtInt, fmtPp, fmtTime } from "../format";
 import { useApp } from "../store";
+import { MapSearch } from "./MapSearch";
 import { Visualizer } from "./Visualizer";
 
 const RING_R = 24;
 const RING_C = 2 * Math.PI * RING_R;
 
-// Geometry of the embedded beatmap browser inside the expanded island (CSS px).
-const BROWSER_W = 760;
-const BROWSER_H = 560;
-const BROWSER_PAD = 12;
-const BROWSER_TOP = 58;
-const BROWSER_VW = BROWSER_W - BROWSER_PAD * 2;
-const BROWSER_VH = BROWSER_H - BROWSER_TOP - BROWSER_PAD;
-const DOCK_TOP = 14;
-
-function browserRectCss() {
-  const left = Math.max(0, (window.innerWidth - BROWSER_W) / 2) + BROWSER_PAD;
-  return { x: left, y: DOCK_TOP + BROWSER_TOP, w: BROWSER_VW, h: BROWSER_VH };
+interface DynamicIslandProps {
+  /** First launch without saved OAuth keys: open the map panel with the key prompt. */
+  promptAuth?: boolean;
+  onPromptAuthHandled?: () => void;
 }
 
-export function DynamicIsland() {
+export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: DynamicIslandProps) {
   const snapshot = useApp((s) => s.snapshot);
   const editMode = useApp((s) => s.editMode);
   const bgData = useApp((s) =>
@@ -36,11 +29,16 @@ export function DynamicIsland() {
   const demo = snapshot.demo;
   const offline = !map && !demo;
 
+  // Dev-only: `?mockSearch` opens the search panel with mock results in the browser preview.
+  const mockSearch =
+    !IS_TAURI &&
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).has("mockSearch");
   const [hover, setHover] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(mockSearch);
   const [hold, setHold] = useState(0);
   const [holding, setHolding] = useState(false);
-  const [browserOpen, setBrowserOpen] = useState(false);
+  const [browserOpen, setBrowserOpen] = useState(mockSearch);
   const expandedRef = useRef(expanded);
   const activeRef = useRef(active);
   const resultModeRef = useRef(resultMode);
@@ -53,17 +51,24 @@ export function DynamicIsland() {
   resultModeRef.current = resultMode;
   browserOpenRef.current = browserOpen;
 
-  const sendBrowserRect = useCallback(() => {
-    const dpr = window.devicePixelRatio || 1;
-    void api.setBrowserRect(browserRectCss(), dpr);
+  const openSearch = useCallback(() => {
+    if (browserOpenRef.current) return;
+    browserOpenRef.current = true;
+    setBrowserOpen(true);
+    setExpanded(true);
+    setHolding(false);
+    setHold(0);
+    void api.setOverlayInteractive(true);
   }, []);
 
-  const closeBrowserMode = useCallback(() => {
+  const closeSearch = useCallback(() => {
+    if (!browserOpenRef.current) return;
+    browserOpenRef.current = false;
     setBrowserOpen(false);
     setExpanded(false);
     setHolding(false);
     setHold(0);
-    void api.closeBrowser();
+    void api.setOverlayInteractive(false);
   }, []);
 
   // Backend-driven hover + hold gesture (Tauri mode) / mock events (browser preview).
@@ -83,7 +88,7 @@ export function DynamicIsland() {
         if (!over) {
           setHolding(false);
           setHold(0);
-          // The beatmap browser stays open until the user clicks outside of it.
+          // The map search panel stays open until the user clicks outside of it.
           if (browserOpenRef.current) return;
           setExpanded(false);
         }
@@ -91,7 +96,7 @@ export function DynamicIsland() {
     );
     add(
       api.onIslandHold((e) => {
-        if (expandedRef.current) return;
+        if (expandedRef.current || browserOpenRef.current) return;
         if (e.phase === "start") {
           setHolding(true);
           setHold(0.001);
@@ -103,10 +108,8 @@ export function DynamicIsland() {
           setHold(1);
           setExpanded(true);
           if (!activeRef.current && !resultModeRef.current) {
-            // Menu / song select: open the beatmap browser inside the island.
-            setBrowserOpen(true);
-            sendBrowserRect();
-            void api.openBrowser().then(() => sendBrowserRect());
+            // Menu / song select: open the map search panel inside the island.
+            openSearch();
           }
           if (resetTimer.current) window.clearTimeout(resetTimer.current);
           resetTimer.current = window.setTimeout(() => setHold(0), 520);
@@ -116,34 +119,22 @@ export function DynamicIsland() {
         }
       }),
     );
-    add(
-      api.onBrowserClose(() => {
-        setBrowserOpen(false);
-        setExpanded(false);
-        setHolding(false);
-        setHold(0);
-        void api.closeBrowser();
-      }),
-    );
 
     return () => {
       alive = false;
       offs.forEach((fn) => fn());
       if (resetTimer.current) window.clearTimeout(resetTimer.current);
     };
-  }, [sendBrowserRect]);
+  }, [openSearch]);
 
-  // Entering edit mode collapses the island (and closes the browser).
+  // Entering edit mode, starting a play or landing on results closes the search.
+  // (The dev-only `?mockSearch` preview runs on a mock snapshot that is always playing.)
   useEffect(() => {
-    if (editMode) {
-      setExpanded(false);
-      setHold(0);
-      setHolding(false);
-      if (browserOpenRef.current) closeBrowserMode();
-    }
-  }, [editMode, closeBrowserMode]);
+    if (mockSearch) return;
+    if (browserOpen && (editMode || active || resultMode)) closeSearch();
+  }, [browserOpen, editMode, active, resultMode, closeSearch, mockSearch]);
 
-  // Leaving result/playing modes collapses a stale stats panel.
+  // Leaving a play/result mode collapses a stale stats panel.
   useEffect(() => {
     if (expanded && !browserOpen && !active && !resultMode) {
       setExpanded(false);
@@ -152,20 +143,26 @@ export function DynamicIsland() {
     }
   }, [expanded, browserOpen, active, resultMode]);
 
-  // Keep the embedded browser window aligned with the island while it is open.
+  // First launch without OAuth credentials: ask for the key and open the auth page.
   useEffect(() => {
-    if (!browserOpen) return;
-    const send = () => sendBrowserRect();
-    send();
-    const t1 = window.setTimeout(send, 90);
-    const t2 = window.setTimeout(send, 360);
-    window.addEventListener("resize", send);
-    return () => {
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
-      window.removeEventListener("resize", send);
-    };
-  }, [browserOpen, sendBrowserRect]);
+    if (!promptAuth || browserOpen || expanded || editMode || active || resultMode) return;
+    const osuReady = snapshot.connected || snapshot.demo || snapshot.gameState !== "offline";
+    if (!osuReady) return;
+    onPromptAuthHandled?.();
+    openSearch();
+  }, [
+    promptAuth,
+    browserOpen,
+    expanded,
+    editMode,
+    active,
+    resultMode,
+    snapshot.connected,
+    snapshot.demo,
+    snapshot.gameState,
+    onPromptAuthHandled,
+    openSearch,
+  ]);
 
   // Browser preview: drive the same events from DOM pointer handlers.
   useEffect(() => {
@@ -249,9 +246,9 @@ export function DynamicIsland() {
       : demo
         ? "Синтетическое демо · реальные карты"
         : "Нет данных карты";
-  const title = browserOpen ? "Библиотека карт" : defaultTitle;
+  const title = browserOpen ? "Поиск карт osu!" : defaultTitle;
   const subtitle = browserOpen
-    ? "osu.ppy.sh/beatmapsets · клик вне окна браузера закроет"
+    ? "Скачивай карты прямо отсюда — osu! импортирует их сам · клик вне панели или Esc закроет"
     : defaultSubtitle;
 
   const modsLabel =
@@ -259,6 +256,9 @@ export function DynamicIsland() {
 
   return (
     <div className="island-dock">
+      {browserOpen && (
+        <div className="imaps-scrim" aria-hidden="true" onPointerUp={closeSearch} />
+      )}
       <div
         ref={islandRef}
         className={[
@@ -284,8 +284,11 @@ export function DynamicIsland() {
         onPointerDown={(e) => {
           if (!IS_TAURI) {
             e.preventDefault();
-            mockPointer.down(true);
+            if (!browserOpen) mockPointer.down(true);
           }
+        }}
+        onContextMenu={(e) => {
+          if (browserOpen) e.preventDefault();
         }}
       >
         <div className="island__aura" aria-hidden="true" />
@@ -309,13 +312,29 @@ export function DynamicIsland() {
               {demo && !browserOpen && <span className="pill island__demo-pill">DEMO</span>}
             </div>
           </div>
-          <Visualizer
-            bars={12}
-            active={active}
-            mapKey={map?.key ?? null}
-            timeMs={gp.timeMs}
-          />
+          {browserOpen ? (
+            <button
+              type="button"
+              className="island__close"
+              aria-label="Закрыть поиск карт"
+              title="Закрыть (Esc)"
+              onClick={closeSearch}
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                <path d="M6 6l12 12M18 6 6 18" />
+              </svg>
+            </button>
+          ) : (
+            <Visualizer
+              bars={12}
+              active={active}
+              mapKey={map?.key ?? null}
+              timeMs={gp.timeMs}
+            />
+          )}
         </div>
+
+        {browserOpen && <MapSearch onClose={closeSearch} />}
 
         {!browserOpen && (
           <div className="island__details" aria-hidden={!expanded}>

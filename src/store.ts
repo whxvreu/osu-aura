@@ -160,21 +160,59 @@ export function clampRect(id: WidgetId, r: Rect, size: Size, w: number, h: numbe
 }
 
 const STORAGE_KEY = "osu-aura.layout.v1";
+const PROFILES_KEY = "osu-aura.profiles.v1";
 
-interface LayoutState {
+interface LayoutData {
   pos: Record<WidgetId, Rect>;
   size: Record<WidgetId, Size>;
   visible: Record<WidgetId, boolean>;
+}
+
+interface LayoutState extends LayoutData {
   snapGrid: boolean;
   glow: boolean;
   holdMs: number;
 }
 
+export interface ProfileData extends LayoutData {
+  name: string;
+}
+
+function sanitizeLayout(
+  parsed: Partial<LayoutData> | null | undefined,
+  w: number,
+  h: number,
+): LayoutData {
+  const defPos = defaultLayout(w, h);
+  const size = defaultSizes();
+  if (parsed?.size) {
+    for (const id of WIDGET_IDS) {
+      const s = parsed.size[id];
+      if (s && Number.isFinite(s.w) && Number.isFinite(s.h)) {
+        size[id] = clampSize(id, s, w, h);
+      }
+    }
+  }
+  const pos = {} as Record<WidgetId, Rect>;
+  for (const id of WIDGET_IDS) {
+    const p = parsed?.pos?.[id];
+    pos[id] =
+      p && Number.isFinite(p.x) && Number.isFinite(p.y)
+        ? clampRect(id, p, size[id], w, h)
+        : clampRect(id, defPos[id], size[id], w, h);
+  }
+  const visible = defaultVisible();
+  if (parsed?.visible) {
+    for (const id of WIDGET_IDS) {
+      if (parsed.visible[id] === false) visible[id] = false;
+    }
+  }
+  return { pos, size, visible };
+}
+
 function loadStored(w: number, h: number): LayoutState {
   const fallback: LayoutState = {
-    pos: defaultLayout(w, h),
-    size: defaultSizes(),
-    visible: defaultVisible(),
+    ...sanitizeLayout(null, w, h),
     snapGrid: true,
     glow: true,
     holdMs: 700,
@@ -184,33 +222,16 @@ function loadStored(w: number, h: number): LayoutState {
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<LayoutState>;
     const defPos = defaultLayout(w, h);
-    const size = defaultSizes();
-    if (parsed.size) {
-      for (const id of WIDGET_IDS) {
-        const s = parsed.size[id];
-        if (s && Number.isFinite(s.w) && Number.isFinite(s.h)) {
-          size[id] = clampSize(id, s, w, h);
-        }
-      }
-    }
-    const pos = {} as Record<WidgetId, Rect>;
-    for (const id of WIDGET_IDS) {
-      const p = parsed.pos?.[id];
-      pos[id] =
-        p && Number.isFinite(p.x) && Number.isFinite(p.y)
-          ? clampRect(id, p, size[id], w, h)
-          : clampRect(id, defPos[id], size[id], w, h);
-    }
-    const visible = defaultVisible();
-    if (parsed.visible) {
-      for (const id of WIDGET_IDS) {
-        if (parsed.visible[id] === false) visible[id] = false;
-      }
-    }
     return {
-      pos,
-      size,
-      visible,
+      ...sanitizeLayout(
+        {
+          pos: parsed.pos ?? defPos,
+          size: parsed.size,
+          visible: parsed.visible,
+        },
+        w,
+        h,
+      ),
       snapGrid: parsed.snapGrid !== false,
       glow: parsed.glow !== false,
       holdMs:
@@ -223,7 +244,61 @@ function loadStored(w: number, h: number): LayoutState {
   }
 }
 
-function persist(s: LayoutState) {
+interface StoredProfiles {
+  version?: number;
+  activeId?: string;
+  order?: string[];
+  profiles?: Record<string, Partial<ProfileData>>;
+}
+
+interface ProfilesState {
+  profiles: Record<string, ProfileData>;
+  profileOrder: string[];
+  activeProfile: string;
+}
+
+function loadProfiles(w: number, h: number, current: LayoutData): ProfilesState {
+  try {
+    const raw = localStorage.getItem(PROFILES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as StoredProfiles;
+      const order: string[] = [];
+      const profiles: Record<string, ProfileData> = {};
+      const src = parsed.profiles ?? {};
+      for (const id of parsed.order ?? Object.keys(src)) {
+        const p = src[id];
+        if (!p) continue;
+        profiles[id] = {
+          name: (typeof p.name === "string" && p.name.trim()) || "Профиль",
+          ...sanitizeLayout(p, w, h),
+        };
+        order.push(id);
+      }
+      if (order.length > 0) {
+        const active = parsed.activeId && profiles[parsed.activeId] ? parsed.activeId : order[0];
+        return { profiles, profileOrder: order, activeProfile: active };
+      }
+    }
+  } catch {
+    // fall through to migration
+  }
+  // Migrate the existing single layout into the first profile.
+  const id = "main";
+  return {
+    profiles: {
+      [id]: {
+        name: "Основной",
+        pos: current.pos,
+        size: current.size,
+        visible: current.visible,
+      },
+    },
+    profileOrder: [id],
+    activeProfile: id,
+  };
+}
+
+function saveBase(s: LayoutState) {
   try {
     localStorage.setItem(
       STORAGE_KEY,
@@ -241,7 +316,22 @@ function persist(s: LayoutState) {
   }
 }
 
-interface LayoutStore extends LayoutState {
+function saveProfiles(profiles: Record<string, ProfileData>, order: string[], activeId: string) {
+  try {
+    localStorage.setItem(
+      PROFILES_KEY,
+      JSON.stringify({ version: 1, profiles, order, activeId }),
+    );
+  } catch {
+    // storage unavailable
+  }
+}
+
+function newProfileId(): string {
+  return `p_${Date.now().toString(36)}_${Math.floor(Math.random() * 0xffff).toString(36)}`;
+}
+
+interface LayoutStore extends LayoutState, ProfilesState {
   z: Record<WidgetId, number>;
   setPos: (id: WidgetId, r: Rect) => void;
   setSize: (id: WidgetId, s: Size) => void;
@@ -253,65 +343,191 @@ interface LayoutStore extends LayoutState {
   persist: () => void;
   reset: (w: number, h: number) => void;
   clampAll: (w: number, h: number) => void;
+  applyProfile: (id: string, w: number, h: number) => void;
+  createProfile: (name: string, w: number, h: number) => void;
+  overwriteProfile: (id: string) => void;
+  renameProfile: (id: string, name: string) => void;
+  deleteProfile: (id: string, w: number, h: number) => void;
 }
 
-function initial() {
+function initial(): LayoutState & ProfilesState {
   const w = typeof window !== "undefined" ? window.innerWidth : 1920;
   const h = typeof window !== "undefined" ? window.innerHeight : 1080;
   const stored = loadStored(w, h);
-  const z = {} as Record<WidgetId, number>;
-  WIDGET_IDS.forEach((id, i) => (z[id] = i + 1));
-  return { ...stored, z };
+  const profilesState = loadProfiles(w, h, {
+    pos: stored.pos,
+    size: stored.size,
+    visible: stored.visible,
+  });
+  const active = profilesState.profiles[profilesState.activeProfile];
+  return {
+    ...stored,
+    pos: active.pos,
+    size: active.size,
+    visible: active.visible,
+    ...profilesState,
+  };
 }
 
-export const useLayout = create<LayoutStore>((set, get) => ({
-  ...initial(),
-  setPos: (id, r) => set((s) => ({ pos: { ...s.pos, [id]: r } })),
-  setSize: (id, sz) => set((s) => ({ size: { ...s.size, [id]: sz } })),
-  setVisible: (id, v) => {
-    set((s) => ({ visible: { ...s.visible, [id]: v } }));
-    persist(get());
-  },
-  setSnapGrid: (v) => {
-    set({ snapGrid: v });
-    persist(get());
-  },
-  setGlow: (v) => {
-    set({ glow: v });
-    persist(get());
-  },
-  setHoldMs: (ms) => {
-    set({ holdMs: clamp(Math.round(ms), 300, 2000) });
-    persist(get());
-  },
-  bringToFront: (id) =>
-    set((s) => {
-      const max = Math.max(...Object.values(s.z));
-      if (s.z[id] === max) return s;
-      return { z: { ...s.z, [id]: max + 1 } };
-    }),
-  persist: () => persist(get()),
-  reset: (w, h) => {
-    set({ pos: defaultLayout(w, h), size: defaultSizes() });
-    persist(get());
-  },
-  clampAll: (w, h) =>
-    set((s) => {
-      const pos = {} as Record<WidgetId, Rect>;
-      const size = { ...s.size };
-      let changed = false;
-      for (const id of WIDGET_IDS) {
-        size[id] = clampSize(id, s.size[id], w, h);
-        pos[id] = clampRect(id, s.pos[id], size[id], w, h);
-        if (
-          pos[id].x !== s.pos[id].x ||
-          pos[id].y !== s.pos[id].y ||
-          size[id].w !== s.size[id].w ||
-          size[id].h !== s.size[id].h
-        ) {
-          changed = true;
+function persistCurrent(get: () => LayoutStore) {
+  const s = get();
+  saveBase(s);
+  const prev = s.profiles[s.activeProfile];
+  const profiles = {
+    ...s.profiles,
+    [s.activeProfile]: {
+      name: prev?.name ?? "Профиль",
+      pos: s.pos,
+      size: s.size,
+      visible: s.visible,
+    },
+  };
+  saveProfiles(profiles, s.profileOrder, s.activeProfile);
+  useLayout.setState({ profiles });
+}
+
+export const useLayout = create<LayoutStore>((set, get) => {
+  const base = initial();
+  const z = {} as Record<WidgetId, number>;
+  WIDGET_IDS.forEach((id, i) => (z[id] = i + 1));
+  return {
+    ...base,
+    z,
+    setPos: (id, r) => set((s) => ({ pos: { ...s.pos, [id]: r } })),
+    setSize: (id, sz) => set((s) => ({ size: { ...s.size, [id]: sz } })),
+    setVisible: (id, v) => {
+      set((s) => ({ visible: { ...s.visible, [id]: v } }));
+      persistCurrent(get);
+    },
+    setSnapGrid: (v) => {
+      set({ snapGrid: v });
+      saveBase(get());
+    },
+    setGlow: (v) => {
+      set({ glow: v });
+      saveBase(get());
+    },
+    setHoldMs: (ms) => {
+      set({ holdMs: clamp(Math.round(ms), 300, 2000) });
+      saveBase(get());
+    },
+    bringToFront: (id) =>
+      set((s) => {
+        const max = Math.max(...Object.values(s.z));
+        if (s.z[id] === max) return s;
+        return { z: { ...s.z, [id]: max + 1 } };
+      }),
+    persist: () => persistCurrent(get),
+    reset: (w, h) => {
+      set({ pos: defaultLayout(w, h), size: defaultSizes() });
+      persistCurrent(get);
+    },
+    clampAll: (w, h) =>
+      set((s) => {
+        const pos = {} as Record<WidgetId, Rect>;
+        const size = { ...s.size };
+        let changed = false;
+        for (const id of WIDGET_IDS) {
+          size[id] = clampSize(id, s.size[id], w, h);
+          pos[id] = clampRect(id, s.pos[id], size[id], w, h);
+          if (
+            pos[id].x !== s.pos[id].x ||
+            pos[id].y !== s.pos[id].y ||
+            size[id].w !== s.size[id].w ||
+            size[id].h !== s.size[id].h
+          ) {
+            changed = true;
+          }
         }
+        return changed ? { pos, size } : s;
+      }),
+    applyProfile: (id, w, h) => {
+      const s = get();
+      const target = s.profiles[id];
+      if (!target) return;
+      const layout = sanitizeLayout(target, w, h);
+      const profiles = {
+        ...s.profiles,
+        [id]: { ...target, ...layout },
+      };
+      set({
+        ...layout,
+        profiles,
+        activeProfile: id,
+      });
+      const next = get();
+      saveBase(next);
+      saveProfiles(profiles, next.profileOrder, id);
+    },
+    createProfile: (name, w, h) => {
+      const s = get();
+      const clean = name.trim() || `Профиль ${s.profileOrder.length + 1}`;
+      const id = newProfileId();
+      const profile: ProfileData = {
+        name: clean,
+        pos: { ...s.pos },
+        size: { ...s.size },
+        visible: { ...s.visible },
+      };
+      const profiles = { ...s.profiles, [id]: profile };
+      const order = [...s.profileOrder, id];
+      set({ profiles, profileOrder: order, activeProfile: id });
+      saveProfiles(profiles, order, id);
+      saveBase(get());
+      // Re-save to make sure the current layout is stored under the new active profile.
+      persistCurrent(get);
+      void w;
+      void h;
+    },
+    overwriteProfile: (id) => {
+      const s = get();
+      const target = s.profiles[id];
+      if (!target) return;
+      const profiles = {
+        ...s.profiles,
+        [id]: {
+          ...target,
+          pos: { ...s.pos },
+          size: { ...s.size },
+          visible: { ...s.visible },
+        },
+      };
+      set({ profiles });
+      saveProfiles(profiles, s.profileOrder, s.activeProfile);
+    },
+    renameProfile: (id, name) => {
+      const clean = name.trim();
+      const s = get();
+      const target = s.profiles[id];
+      if (!target || !clean) return;
+      const profiles = { ...s.profiles, [id]: { ...target, name: clean } };
+      set({ profiles });
+      saveProfiles(profiles, s.profileOrder, s.activeProfile);
+    },
+    deleteProfile: (id, w, h) => {
+      const s = get();
+      if (s.profileOrder.length <= 1 || !s.profiles[id]) return;
+      const profiles = { ...s.profiles };
+      delete profiles[id];
+      const order = s.profileOrder.filter((p) => p !== id);
+      if (s.activeProfile === id) {
+        const nextId = order[0];
+        const target = profiles[nextId];
+        const layout = sanitizeLayout(target, w, h);
+        profiles[nextId] = { ...target, ...layout };
+        set({
+          ...layout,
+          profiles,
+          profileOrder: order,
+          activeProfile: nextId,
+        });
+        const next = get();
+        saveBase(next);
+        saveProfiles(profiles, order, nextId);
+      } else {
+        set({ profiles, profileOrder: order });
+        saveProfiles(profiles, order, s.activeProfile);
       }
-      return changed ? { pos, size } : s;
-    }),
-}));
+    },
+  };
+});
