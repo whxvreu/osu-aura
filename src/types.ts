@@ -132,6 +132,14 @@ export interface DiscordPrefs {
   appId: string | null;
 }
 
+export interface UpdateStatus {
+  phase: "idle" | "checking" | "uptodate" | "downloading" | "installing" | "error" | string;
+  current: string;
+  version?: string | null;
+  error?: string | null;
+  percent?: number | null;
+}
+
 export interface OAuthStatus {
   hasCredentials: boolean;
   loggedIn: boolean;

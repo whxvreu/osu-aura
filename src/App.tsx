@@ -10,6 +10,7 @@ import {
 } from "react";
 import { api, IS_TAURI } from "./api";
 import { DynamicIsland } from "./components/DynamicIsland";
+import { dict, useLang } from "./i18n";
 import {
   AccuracyWidget,
   ComboBoxWidget,
@@ -33,7 +34,191 @@ import {
   type Size,
   type WidgetId,
 } from "./store";
-import { DEFAULT_PALETTE, type Diag, type DiscordPrefs, type Snapshot } from "./types";
+import {
+  DEFAULT_PALETTE,
+  type Diag,
+  type DiscordPrefs,
+  type Snapshot,
+  type UpdateStatus,
+} from "./types";
+
+const RU = {
+  editorTitle: "Редактор виджетов",
+  statusDemo: "демо-режим",
+  statusConnected: "osu! подключён",
+  statusMissing: "osu! не найден",
+  profile: (n: string) => `профиль «${n}»`,
+  keysHint: "Alt — магниты, Shift — ось",
+  grid: (n: number) => `Сетка ${n}px`,
+  glow: "Свечение",
+  library: "Библиотека",
+  profiles: "Профили",
+  settings: "Настройки",
+  demo: "Демо",
+  reset: "Сбросить",
+  done: "Готово",
+  libraryTitle: "Библиотека виджетов",
+  librarySub: "Включай и выключай карточки — скрытые можно вернуть в любой момент.",
+  showAll: "Показать все",
+  profilesTitle: "Профили раскладки",
+  profilesSub: "Сохраняй позиции, размеры и видимость виджетов для разных задач: игра, стрим, реплеи…",
+  newProfilePlaceholder: "Название профиля",
+  newFromCurrent: "Новый из текущей",
+  activeBadge: "активный",
+  profileDesc: (shown: number, total: number) =>
+    `${shown} из ${total} виджетов · изменения сохраняются автоматически`,
+  apply: "Применить",
+  saveCurrent: "Сохранить текущую",
+  saveCurrentHint: "Перезаписать профиль текущей раскладкой",
+  rename: "Переименовать",
+  del: "Удалить",
+  delOneHint: "Нельзя удалить единственный профиль",
+  delHint: "Удалить профиль",
+  settingsTitle: "Настройки",
+  settingsSub: "Остров и панель поиска, Discord Rich Presence и профиль игрока osu!.",
+  islandCard: "Остров и панель поиска",
+  holdIsland: "Удержание острова",
+  holdHint: "Сколько держать ЛКМ на динамическом острове, чтобы он раскрылся",
+  panelW: "Ширина панели",
+  panelWHint: "Ширина панели поиска карт",
+  panelH: "Высота панели",
+  panelHHint: "Высота панели поиска карт",
+  px: (v: number) => `${v} px`,
+  sec: (v: string) => `${v} с`,
+  discordCard: "Discord Rich Presence",
+  discordRp: "Discord RP",
+  suppressOsu: "Убрать активность osu!",
+  discordIdLabel: "Discord Application ID",
+  discordHint:
+    "ID приложения из discord.com/developers/applications. Большая картинка активности — иконка приложения: загрузи assets/aura-logo.png в General Information → App Icon. «Убрать активность osu!» выключает DiscordRichPresence в конфиге osu! — применится после выхода игры.",
+  osuCard: "Профиль osu!",
+  uid: "osu! UID",
+  nick: "Ник",
+  uidPlaceholder: "напр. 2",
+  nickPlaceholder: "из osu!",
+  osuHint: "Аватар и имя игрока. Если UID пуст, он определяется автоматически по нику из osu!.<user>.cfg.",
+  interfaceCard: "Интерфейс",
+  language: "Язык",
+  langRu: "Русский",
+  langEn: "English",
+  updatesCard: "Обновления",
+  currentVersion: "Текущая версия",
+  checkUpdates: "Проверить обновления",
+  updChecking: "Проверяем обновления…",
+  updIdle: "Автопроверка при запуске и раз в 6 часов (репозиторий whxvreu/osu-aura).",
+  updUptodate: (v: string) => `Установлена последняя версия${v ? ` (${v})` : ""}.`,
+  updDownloading: (v: string, p: string) => `Скачиваем обновление ${v}… ${p}`,
+  updInstalling: (v: string) => `Устанавливаем ${v} и перезапускаем Aura…`,
+  updError: (e: string) => `Ошибка обновления: ${e}`,
+  savedUid: (v: string) => `UID ${v}`,
+  savedUidOk: "UID сохранён",
+  savedDefaultAvatar: "Аватар по умолчанию",
+  savedName: "Ник сохранён",
+  savedDefaultName: "Ник по умолчанию",
+  savedDiscordId: "Discord ID сохранён",
+  saveFailed: "Не удалось сохранить",
+  wd_accuracy: "Кольцо точности и счётчик хитов",
+  wd_grade: "Текущая оценка: SS / S / A…",
+  wd_combo: "Комбо и прогресс до максимума карты",
+  wd_mappp: "Сколько PP даст выбранная карта (SS FC)",
+  wd_livepp: "Компактный PP на лету во время игры",
+  wd_score: "Счёт, точность, комбо, грейд",
+  wd_hiterror: "График ошибок попаданий и UR",
+  wd_playerhp: "Аватар, ник и полоса здоровья",
+  wd_progress: "Карта, звёзды, BPM, время и хиты",
+  resizeHint: "Потяни, чтобы изменить размер",
+  closeSearch: "Закрыть поиск карт",
+  closeEsc: "Закрыть (Esc)",
+};
+
+const EN: typeof RU = {
+  editorTitle: "Widget editor",
+  statusDemo: "demo mode",
+  statusConnected: "osu! connected",
+  statusMissing: "osu! not found",
+  profile: (n: string) => `profile “${n}”`,
+  keysHint: "Alt — magnets, Shift — axis lock",
+  grid: (n: number) => `Grid ${n}px`,
+  glow: "Glow",
+  library: "Library",
+  profiles: "Profiles",
+  settings: "Settings",
+  demo: "Demo",
+  reset: "Reset",
+  done: "Done",
+  libraryTitle: "Widget library",
+  librarySub: "Toggle cards on and off — hidden widgets can be restored at any time.",
+  showAll: "Show all",
+  profilesTitle: "Layout profiles",
+  profilesSub: "Save widget positions, sizes and visibility for different tasks: play, stream, replays…",
+  newProfilePlaceholder: "Profile name",
+  newFromCurrent: "New from current",
+  activeBadge: "active",
+  profileDesc: (shown: number, total: number) =>
+    `${shown} of ${total} widgets · changes are saved automatically`,
+  apply: "Apply",
+  saveCurrent: "Save current",
+  saveCurrentHint: "Overwrite the profile with the current layout",
+  rename: "Rename",
+  del: "Delete",
+  delOneHint: "The last profile cannot be deleted",
+  delHint: "Delete profile",
+  settingsTitle: "Settings",
+  settingsSub: "Island & search panel, Discord Rich Presence and osu! player profile.",
+  islandCard: "Island & search panel",
+  holdIsland: "Island hold time",
+  holdHint: "How long to hold LMB on the Dynamic Island to expand it",
+  panelW: "Panel width",
+  panelWHint: "Beatmap search panel width",
+  panelH: "Panel height",
+  panelHHint: "Beatmap search panel height",
+  px: (v: number) => `${v} px`,
+  sec: (v: string) => `${v} s`,
+  discordCard: "Discord Rich Presence",
+  discordRp: "Discord RP",
+  suppressOsu: "Hide osu! activity",
+  discordIdLabel: "Discord Application ID",
+  discordHint:
+    "Application ID from discord.com/developers/applications. The activity's large image is the application icon: upload assets/aura-logo.png in General Information → App Icon. “Hide osu! activity” turns off DiscordRichPresence in the osu! config — takes effect after osu! exits.",
+  osuCard: "osu! profile",
+  uid: "osu! UID",
+  nick: "Nickname",
+  uidPlaceholder: "e.g. 2",
+  nickPlaceholder: "from osu!",
+  osuHint: "Player avatar and name. If UID is empty it is resolved automatically from the nickname in osu!.<user>.cfg.",
+  interfaceCard: "Interface",
+  language: "Language",
+  langRu: "Русский",
+  langEn: "English",
+  updatesCard: "Updates",
+  currentVersion: "Current version",
+  checkUpdates: "Check for updates",
+  updChecking: "Checking for updates…",
+  updIdle: "Auto-check on launch and every 6 hours (repository whxvreu/osu-aura).",
+  updUptodate: (v: string) => `You are on the latest version${v ? ` (${v})` : ""}.`,
+  updDownloading: (v: string, p: string) => `Downloading update ${v}… ${p}`,
+  updInstalling: (v: string) => `Installing ${v} and restarting Aura…`,
+  updError: (e: string) => `Update error: ${e}`,
+  savedUid: (v: string) => `UID ${v}`,
+  savedUidOk: "UID saved",
+  savedDefaultAvatar: "Default avatar",
+  savedName: "Nickname saved",
+  savedDefaultName: "Default nickname",
+  savedDiscordId: "Discord ID saved",
+  saveFailed: "Failed to save",
+  wd_accuracy: "Accuracy ring and hit counter",
+  wd_grade: "Current grade: SS / S / A…",
+  wd_combo: "Combo and progress to beatmap max combo",
+  wd_mappp: "PP the selected beatmap gives (SS FC)",
+  wd_livepp: "Compact live PP while playing",
+  wd_score: "Score, accuracy, combo, grade",
+  wd_hiterror: "Hit error plot and UR",
+  wd_playerhp: "Avatar, nickname and HP bar",
+  wd_progress: "Beatmap, stars, BPM, time and hits",
+  resizeHint: "Drag to resize",
+  closeSearch: "Close beatmap search",
+  closeEsc: "Close (Esc)",
+};
 
 interface Guides {
   v: number | null;
@@ -176,6 +361,7 @@ interface ShellProps {
 }
 
 function WidgetShell({ id, editMode, playing, hasMap, resultMode, onGuides, children }: ShellProps) {
+  const T = dict(useLang(), RU, EN);
   const pos = useLayout((s) => s.pos[id]);
   const size = useLayout((s) => s.size[id]);
   const visible = useLayout((s) => s.visible[id]);
@@ -396,7 +582,7 @@ function WidgetShell({ id, editMode, playing, hasMap, resultMode, onGuides, chil
           </div>
           <div
             className="widget__resize"
-            title="Потяни, чтобы изменить размер"
+            title={T.resizeHint}
             onPointerDown={onResizeDown}
             onPointerMove={onResizeMove}
             onPointerUp={finishResize}
@@ -446,6 +632,11 @@ function EditBar({
   const snapGrid = useLayout((s) => s.snapGrid);
   const setSnapGrid = useLayout((s) => s.setSnapGrid);
   const reset = useLayout((s) => s.reset);
+  const lang = useLang();
+  const T = dict(lang, RU, EN);
+  const setLang = useLayout((s) => s.setLang);
+  const [ver, setVer] = useState("");
+  const [upd, setUpd] = useState<UpdateStatus | null>(null);
   const [uid, setUid] = useState("");
   const [name, setName] = useState("");
   const [saved, setSaved] = useState<string | null>(null);
@@ -474,6 +665,37 @@ function EditBar({
   const [renameText, setRenameText] = useState("");
   const [discord, setDiscord] = useState<DiscordPrefs | null>(null);
   const [discordId, setDiscordId] = useState("");
+
+  useEffect(() => {
+    if (!IS_TAURI) return;
+    let alive = true;
+    const offs: Array<() => void> = [];
+    api
+      .appVersion()
+      .then((v) => {
+        if (alive) setVer(v);
+      })
+      .catch(() => {});
+    api
+      .updateStatus()
+      .then((s) => {
+        if (alive) setUpd(s);
+      })
+      .catch(() => {});
+    api
+      .onUpdateStatus((s) => {
+        if (alive) setUpd(s);
+      })
+      .then((fn) => {
+        if (alive) offs.push(fn);
+        else fn();
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      offs.forEach((fn) => fn());
+    };
+  }, []);
 
   useEffect(() => {
     if (!editMode) return;
@@ -505,7 +727,7 @@ function EditBar({
   const applyDiscordId = async () => {
     const id = discordId.trim();
     await applyDiscord({ appId: id.length > 0 ? id : null });
-    setSaved("Discord ID сохранён");
+    setSaved(T.savedDiscordId);
   };
 
   useEffect(() => {
@@ -532,12 +754,12 @@ function EditBar({
       setSaved(
         cleaned.length > 0
           ? effective
-            ? `UID ${effective}`
-            : "UID сохранён"
-          : "Аватар по умолчанию",
+            ? T.savedUid(String(effective))
+            : T.savedUidOk
+          : T.savedDefaultAvatar,
       );
     } catch {
-      setSaved("Не удалось сохранить");
+      setSaved(T.saveFailed);
     }
   };
 
@@ -545,10 +767,24 @@ function EditBar({
     const cleaned = name.trim();
     try {
       await api.setName(cleaned.length > 0 ? cleaned : null);
-      setSaved(cleaned.length > 0 ? "Ник сохранён" : "Ник по умолчанию");
+      setSaved(cleaned.length > 0 ? T.savedName : T.savedDefaultName);
       setName("");
     } catch {
-      setSaved("Не удалось сохранить");
+      setSaved(T.saveFailed);
+    }
+  };
+
+  const widgetDesc = (id: WidgetId): string => {
+    switch (id) {
+      case "accuracy": return T.wd_accuracy;
+      case "grade": return T.wd_grade;
+      case "combo": return T.wd_combo;
+      case "mappp": return T.wd_mappp;
+      case "livepp": return T.wd_livepp;
+      case "score": return T.wd_score;
+      case "hiterror": return T.wd_hiterror;
+      case "playerhp": return T.wd_playerhp;
+      case "progress": return T.wd_progress;
     }
   };
 
@@ -558,11 +794,11 @@ function EditBar({
       <div className="ebar__brand">
         <span className="ebar__dot" />
         <div>
-          <div className="ebar__title">Редактор виджетов</div>
+          <div className="ebar__title">{T.editorTitle}</div>
           <div className="ebar__sub">
-            {snapshot.demo ? "демо-режим" : snapshot.connected ? "osu! подключён" : "osu! не найден"}
+            {snapshot.demo ? T.statusDemo : snapshot.connected ? T.statusConnected : T.statusMissing}
             {diag?.pid ? ` · pid ${diag.pid}` : ""}
-            {` · профиль «${profiles[activeProfile]?.name ?? "—"}» · Alt — магниты, Shift — ось`}
+            {` · ${T.profile(profiles[activeProfile]?.name ?? "—")} · ${T.keysHint}`}
           </div>
         </div>
       </div>
@@ -571,9 +807,9 @@ function EditBar({
         <Toggle
           checked={snapGrid}
           onChange={(v) => setSnapGrid(v)}
-          label={`Сетка ${GRID}px`}
+          label={T.grid(GRID)}
         />
-        <Toggle checked={glow} onChange={setGlow} label="Свечение" />
+        <Toggle checked={glow} onChange={setGlow} label={T.glow} />
         <button
           type="button"
           className={`ebar__btn ${libOpen ? "is-on" : ""}`}
@@ -584,7 +820,7 @@ function EditBar({
           }}
           aria-expanded={libOpen}
         >
-          Библиотека
+          {T.library}
         </button>
         <button
           type="button"
@@ -596,7 +832,7 @@ function EditBar({
           }}
           aria-expanded={profOpen}
         >
-          Профили
+          {T.profiles}
         </button>
         <button
           type="button"
@@ -608,7 +844,7 @@ function EditBar({
           }}
           aria-expanded={setOpen}
         >
-          Настройки
+          {T.settings}
         </button>
         <button
           type="button"
@@ -616,14 +852,14 @@ function EditBar({
           onClick={() => void api.setDemo(!snapshot.demo)}
           aria-pressed={snapshot.demo}
         >
-          Демо
+          {T.demo}
         </button>
         <button
           type="button"
           className="ebar__btn"
           onClick={() => reset(window.innerWidth, window.innerHeight)}
         >
-          Сбросить
+          {T.reset}
         </button>
       </div>
 
@@ -634,27 +870,22 @@ function EditBar({
         className="ebar__done"
         onClick={() => void api.setEditMode(false)}
       >
-        Готово
+        {T.done}
       </button>
     </div>
     {setOpen && (
       <div className="wlib setp">
         <div className="wlib__head">
           <div>
-            <div className="wlib__title">Настройки</div>
-            <div className="wlib__sub">
-              Остров и панель поиска, Discord Rich Presence и профиль игрока osu!.
-            </div>
+            <div className="wlib__title">{T.settingsTitle}</div>
+            <div className="wlib__sub">{T.settingsSub}</div>
           </div>
         </div>
         <div className="setp__grid">
           <section className="setp__card">
-            <div className="setp__card-title">Остров и панель поиска</div>
-            <label
-              className="setp__row"
-              title="Сколько держать ЛКМ на динамическом острове, чтобы он раскрылся"
-            >
-              <span className="setp__label">Удержание острова</span>
+            <div className="setp__card-title">{T.islandCard}</div>
+            <label className="setp__row" title={T.holdHint}>
+              <span className="setp__label">{T.holdIsland}</span>
               <input
                 type="range"
                 min={0.3}
@@ -662,12 +893,12 @@ function EditBar({
                 step={0.1}
                 value={holdMs / 1000}
                 onChange={(e) => setHoldMs(Math.round(Number(e.target.value) * 1000))}
-                aria-label="Время удержания для раскрытия острова"
+                aria-label={T.holdIsland}
               />
-              <span className="setp__val">{(holdMs / 1000).toFixed(1)} с</span>
+              <span className="setp__val">{T.sec((holdMs / 1000).toFixed(1))}</span>
             </label>
-            <label className="setp__row" title="Ширина панели поиска карт">
-              <span className="setp__label">Ширина панели</span>
+            <label className="setp__row" title={T.panelWHint}>
+              <span className="setp__label">{T.panelW}</span>
               <input
                 type="range"
                 min={560}
@@ -675,12 +906,12 @@ function EditBar({
                 step={20}
                 value={panelW}
                 onChange={(e) => setPanelSize(Number(e.target.value), panelH)}
-                aria-label="Ширина панели поиска"
+                aria-label={T.panelW}
               />
-              <span className="setp__val">{panelW} px</span>
+              <span className="setp__val">{T.px(panelW)}</span>
             </label>
-            <label className="setp__row" title="Высота панели поиска карт">
-              <span className="setp__label">Высота панели</span>
+            <label className="setp__row" title={T.panelHHint}>
+              <span className="setp__label">{T.panelH}</span>
               <input
                 type="range"
                 min={400}
@@ -688,28 +919,28 @@ function EditBar({
                 step={20}
                 value={panelH}
                 onChange={(e) => setPanelSize(panelW, Number(e.target.value))}
-                aria-label="Высота панели поиска"
+                aria-label={T.panelH}
               />
-              <span className="setp__val">{panelH} px</span>
+              <span className="setp__val">{T.px(panelH)}</span>
             </label>
           </section>
 
           <section className="setp__card">
-            <div className="setp__card-title">Discord Rich Presence</div>
+            <div className="setp__card-title">{T.discordCard}</div>
             <div className="setp__toggles">
               <Toggle
                 checked={discord?.enabled ?? true}
                 onChange={(v) => void applyDiscord({ enabled: v })}
-                label="Discord RP"
+                label={T.discordRp}
               />
               <Toggle
                 checked={discord?.suppressOsuRp ?? true}
                 onChange={(v) => void applyDiscord({ suppressOsuRp: v })}
-                label="Убрать активность osu!"
+                label={T.suppressOsu}
               />
             </div>
             <label className="setp__field">
-              <span>Discord Application ID</span>
+              <span>{T.discordIdLabel}</span>
               <input
                 value={discordId}
                 onChange={(e) => setDiscordId(e.target.value.replace(/[^0-9]/g, ""))}
@@ -724,18 +955,68 @@ function EditBar({
                 spellCheck={false}
               />
             </label>
-            <div className="setp__hint">
-              ID приложения из discord.com/developers/applications (Rich Presence). Если ID пустой,
-              используется встроенный. «Убрать активность osu!» выключает DiscordRichPresence в
-              конфиге osu! — применится после выхода игры.
+            <div className="setp__hint">{T.discordHint}</div>
+          </section>
+
+          <section className="setp__card">
+            <div className="setp__card-title">{T.interfaceCard}</div>
+            <div className="setp__row">
+              <span className="setp__label">{T.language}</span>
+              <div className="setp__langs" role="group" aria-label={T.language}>
+                <button
+                  type="button"
+                  className={`setp__lang ${lang === "ru" ? "is-active" : ""}`}
+                  aria-pressed={lang === "ru"}
+                  onClick={() => setLang("ru")}
+                >
+                  {T.langRu}
+                </button>
+                <button
+                  type="button"
+                  className={`setp__lang ${lang === "en" ? "is-active" : ""}`}
+                  aria-pressed={lang === "en"}
+                  onClick={() => setLang("en")}
+                >
+                  {T.langEn}
+                </button>
+              </div>
             </div>
           </section>
 
           <section className="setp__card">
-            <div className="setp__card-title">Профиль osu!</div>
+            <div className="setp__card-title">{T.updatesCard}</div>
+            <div className="setp__row">
+              <span className="setp__label">{T.currentVersion}</span>
+              <span className="setp__version">v{ver || upd?.current || "—"}</span>
+              <button
+                type="button"
+                className="ebar__btn"
+                disabled={upd?.phase === "checking" || upd?.phase === "downloading" || upd?.phase === "installing"}
+                onClick={() => void api.checkUpdate()}
+              >
+                {T.checkUpdates}
+              </button>
+            </div>
+            <div className={`setp__hint setp__upd ${upd?.phase === "error" ? "is-error" : ""}`}>
+              {!upd || upd.phase === "idle"
+                ? T.updIdle
+                : upd.phase === "checking"
+                  ? T.updChecking
+                  : upd.phase === "uptodate"
+                    ? T.updUptodate(upd.version ?? "")
+                    : upd.phase === "downloading"
+                      ? T.updDownloading(upd.version ?? "", upd.percent != null ? `${upd.percent}%` : "")
+                      : upd.phase === "installing"
+                        ? T.updInstalling(upd.version ?? "")
+                        : T.updError(upd.error ?? "?")}
+            </div>
+          </section>
+
+          <section className="setp__card setp__card--wide">
+            <div className="setp__card-title">{T.osuCard}</div>
             <div className="setp__fields">
               <label className="setp__field">
-                <span>osu! UID</span>
+                <span>{T.uid}</span>
                 <input
                   value={uid}
                   onChange={(e) => setUid(e.target.value.replace(/[^0-9]/g, ""))}
@@ -745,13 +1026,13 @@ function EditBar({
                   onBlur={() => {
                     if (uid.trim().length > 0) void applyUid();
                   }}
-                  placeholder="напр. 2"
+                  placeholder={T.uidPlaceholder}
                   inputMode="numeric"
                   spellCheck={false}
                 />
               </label>
               <label className="setp__field">
-                <span>Ник</span>
+                <span>{T.nick}</span>
                 <input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -761,15 +1042,12 @@ function EditBar({
                   onBlur={() => {
                     if (name.trim().length > 0) void applyName();
                   }}
-                  placeholder="из osu!"
+                  placeholder={T.nickPlaceholder}
                   spellCheck={false}
                 />
               </label>
             </div>
-            <div className="setp__hint">
-              Аватар и имя игрока. Если UID пуст, он определяется автоматически по нику из
-              osu!.&lt;user&gt;.cfg.
-            </div>
+            <div className="setp__hint">{T.osuHint}</div>
           </section>
         </div>
       </div>
@@ -778,17 +1056,15 @@ function EditBar({
       <div className="wlib">
         <div className="wlib__head">
           <div>
-            <div className="wlib__title">Библиотека виджетов</div>
-            <div className="wlib__sub">
-              Включай и выключай карточки — скрытые можно вернуть в любой момент.
-            </div>
+            <div className="wlib__title">{T.libraryTitle}</div>
+            <div className="wlib__sub">{T.librarySub}</div>
           </div>
           <button
             type="button"
             className="ebar__btn"
             onClick={() => WIDGET_IDS.forEach((id) => setVisible(id, true))}
           >
-            Показать все
+            {T.showAll}
           </button>
         </div>
         <div className="wlib__grid">
@@ -799,7 +1075,7 @@ function EditBar({
                 <div className="wlib__icon">{w.glyph}</div>
                 <div className="wlib__text">
                   <div className="wlib__name">{w.title}</div>
-                  <div className="wlib__desc">{w.desc}</div>
+                  <div className="wlib__desc">{widgetDesc(w.id)}</div>
                 </div>
                 <button
                   type="button"
@@ -820,10 +1096,8 @@ function EditBar({
       <div className="wlib plib">
         <div className="wlib__head">
           <div>
-            <div className="wlib__title">Профили раскладки</div>
-            <div className="wlib__sub">
-              Сохраняй позиции, размеры и видимость виджетов для разных задач: игра, стрим, реплеи…
-            </div>
+            <div className="wlib__title">{T.profilesTitle}</div>
+            <div className="wlib__sub">{T.profilesSub}</div>
           </div>
           <div className="plib__new">
             <input
@@ -835,7 +1109,7 @@ function EditBar({
                   setNewName("");
                 }
               }}
-              placeholder="Название профиля"
+              placeholder={T.newProfilePlaceholder}
               spellCheck={false}
             />
             <button
@@ -846,7 +1120,7 @@ function EditBar({
                 setNewName("");
               }}
             >
-              Новый из текущей
+              {T.newFromCurrent}
             </button>
           </div>
         </div>
@@ -884,12 +1158,10 @@ function EditBar({
                   ) : (
                     <div className="plib__name">
                       {p.name}
-                      {isActive && <span className="plib__badge">активный</span>}
+                      {isActive && <span className="plib__badge">{T.activeBadge}</span>}
                     </div>
                   )}
-                  <div className="plib__desc">
-                    {shown} из {WIDGET_IDS.length} виджетов · изменения сохраняются автоматически
-                  </div>
+                  <div className="plib__desc">{T.profileDesc(shown, WIDGET_IDS.length)}</div>
                 </div>
                 <div className="plib__actions">
                   {!isActive && (
@@ -898,16 +1170,16 @@ function EditBar({
                       className="ebar__btn plib__apply"
                       onClick={() => applyProfile(id, window.innerWidth, window.innerHeight)}
                     >
-                      Применить
+                      {T.apply}
                     </button>
                   )}
                   <button
                     type="button"
                     className="ebar__btn"
-                    title="Перезаписать профиль текущей раскладкой"
+                    title={T.saveCurrentHint}
                     onClick={() => overwriteProfile(id)}
                   >
-                    Сохранить текущую
+                    {T.saveCurrent}
                   </button>
                   <button
                     type="button"
@@ -917,20 +1189,16 @@ function EditBar({
                       setRenameText(p.name);
                     }}
                   >
-                    Переименовать
+                    {T.rename}
                   </button>
                   <button
                     type="button"
                     className="ebar__btn plib__del"
                     disabled={profileOrder.length <= 1}
-                    title={
-                      profileOrder.length <= 1
-                        ? "Нельзя удалить единственный профиль"
-                        : "Удалить профиль"
-                    }
+                    title={profileOrder.length <= 1 ? T.delOneHint : T.delHint}
                     onClick={() => deleteProfile(id, window.innerWidth, window.innerHeight)}
                   >
-                    Удалить
+                    {T.del}
                   </button>
                 </div>
               </div>

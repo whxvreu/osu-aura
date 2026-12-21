@@ -1,6 +1,74 @@
 import { useMemo } from "react";
 import { fmtInt } from "../format";
+import { dict, useLang } from "../i18n";
 import type { OsuUserProfileData, OsuUserScore } from "../types";
+
+const RU = {
+  loading: "Загружаем профиль…",
+  loadError: "Не удалось загрузить профиль",
+  retry: "Повторить",
+  notFound: "Профиль не найден.",
+  back: "← Назад",
+  osuProfile: "Профиль на osu.ppy.sh",
+  supporter: "supporter",
+  offline: "не в сети",
+  pp: "PP",
+  globalRank: "Глобальный ранг",
+  countryRank: "Ранг в стране",
+  accuracy: "Точность",
+  level: "Уровень",
+  playCount: "Сыграно карт",
+  playTime: "Время в игре",
+  maxCombo: "Макс. комбо",
+  totalHits: "Всего хитов",
+  rankedScore: "Ranked score",
+  replaysWatched: (n: string) => `реплеев просмотрено: ${n}`,
+  topScores: "Лучшие скоры",
+  scoresFailed: (e: string) => `Не удалось загрузить скоры: ${e}`,
+  noScores: "Нет доступных скоров.",
+  weight: (p: string) => `${p}% вес`,
+  openMap: "Открыть страницу карты и лидерборд",
+  inCountry: "в стране",
+  since: "с",
+  global: "global",
+  lvl: "lvl",
+  playMin: "мин",
+  playHr: "ч",
+  openProfileByScore: "Открыть профиль игрока",
+};
+const EN: typeof RU = {
+  loading: "Loading profile…",
+  loadError: "Failed to load profile",
+  retry: "Retry",
+  notFound: "Profile not found.",
+  back: "← Back",
+  osuProfile: "Profile on osu.ppy.sh",
+  supporter: "supporter",
+  offline: "offline",
+  pp: "PP",
+  globalRank: "Global rank",
+  countryRank: "Country rank",
+  accuracy: "Accuracy",
+  level: "Level",
+  playCount: "Play count",
+  playTime: "Play time",
+  maxCombo: "Max combo",
+  totalHits: "Total hits",
+  rankedScore: "Ranked score",
+  replaysWatched: (n: string) => `replays watched: ${n}`,
+  topScores: "Best scores",
+  scoresFailed: (e: string) => `Failed to load scores: ${e}`,
+  noScores: "No scores available.",
+  weight: (p: string) => `${p}% weight`,
+  openMap: "Open beatmap page and leaderboard",
+  inCountry: "in country",
+  since: "since",
+  global: "global",
+  lvl: "lvl",
+  playMin: "min",
+  playHr: "h",
+  openProfileByScore: "Open beatmap page",
+};
 
 interface UserProfileProps {
   data: OsuUserProfileData | null;
@@ -28,11 +96,12 @@ function fmtAcc(v: number | null | undefined, fraction: boolean): string {
   return `${pct.toFixed(2)}%`;
 }
 
-function fmtPlayTime(sec: number | null | undefined): string {
+function fmtPlayTime(sec: number | null | undefined, T: typeof RU): string {
   if (sec == null || !Number.isFinite(sec) || sec <= 0) return "—";
   const hours = Math.floor(sec / 3600);
-  if (hours >= 1000) return `${fmtInt(hours)} ч`;
-  return `${hours} ч ${Math.floor((sec % 3600) / 60)} мин`;
+  const mins = Math.floor((sec % 3600) / 60);
+  if (hours >= 1000) return `${fmtInt(hours)} ${T.playHr}`;
+  return `${hours} ${T.playHr} ${mins} ${T.playMin}`;
 }
 
 function fmtRank(v: number | null | undefined): string {
@@ -61,16 +130,18 @@ function ScoreRow({
   s,
   onOpenUrl,
   onOpenScore,
+  T,
 }: {
   s: OsuUserScore;
   onOpenUrl: (url: string) => void;
   onOpenScore?: (score: OsuUserScore) => void;
+  T: typeof RU;
 }) {
   const rating =
     typeof s.difficultyRating === "number" ? `${s.difficultyRating.toFixed(2)}★` : "";
   const date = s.createdAt ? fmtDate(s.createdAt) : "";
   const weight =
-    typeof s.weightPct === "number" ? `${s.weightPct.toFixed(0)}% вес` : "";
+    typeof s.weightPct === "number" ? T.weight(s.weightPct.toFixed(0)) : "";
   const open = () => {
     if (s.beatmapsetId == null) return;
     if (onOpenScore) onOpenScore(s);
@@ -80,7 +151,7 @@ function ScoreRow({
     <button
       type="button"
       className="uprof__score"
-      title="Открыть страницу карты и лидерборд"
+      title={T.openMap}
       onClick={open}
     >
       <div className="uprof__score-cover">
@@ -122,6 +193,7 @@ export function UserProfile({
   onOpenUrl,
   onOpenScore,
 }: UserProfileProps) {
+  const T = dict(useLang(), RU, EN);
   const p = data?.profile ?? null;
   const letter = useMemo(() => (p?.username ?? "?").slice(0, 1).toUpperCase(), [p]);
   const grades = p?.gradeCounts ?? null;
@@ -142,17 +214,17 @@ export function UserProfile({
         >
           <path d="M12 3a9 9 0 1 0 9 9" />
         </svg>
-        <div className="imaps__state-sub">Загружаем профиль…</div>
+        <div className="imaps__state-sub">{T.loading}</div>
       </div>
     );
   }
   if (error) {
     return (
       <div className="imaps__state">
-        <div className="imaps__state-title">Не удалось загрузить профиль</div>
+        <div className="imaps__state-title">{T.loadError}</div>
         <div className="imaps__state-sub">{error}</div>
         <button type="button" className="imaps__primary" onClick={onRetry}>
-          Повторить
+          {T.retry}
         </button>
       </div>
     );
@@ -160,7 +232,7 @@ export function UserProfile({
   if (!data || !p) {
     return (
       <div className="imaps__state">
-        <div className="imaps__state-sub">Профиль не найден.</div>
+        <div className="imaps__state-sub">{T.notFound}</div>
       </div>
     );
   }
@@ -185,26 +257,26 @@ export function UserProfile({
           <div className="uprof__name">
             <span className="uprof__flag">{flag(p.countryCode)}</span>
             <span className="uprof__nick">{p.username}</span>
-            {p.isSupporter && <span className="uprof__badge is-supporter">supporter</span>}
-            {!p.isActive && <span className="uprof__badge">не в сети</span>}
+            {p.isSupporter && <span className="uprof__badge is-supporter">{T.supporter}</span>}
+            {!p.isActive && <span className="uprof__badge">{T.offline}</span>}
           </div>
           <div className="uprof__sub">
             {p.countryCode ? `${p.countryCode} · ` : ""}
-            {p.countryRank != null ? `#${fmtInt(p.countryRank)} в стране · ` : ""}
-            {joined ? `с ${joined}` : `id ${p.id}`}
+            {p.countryRank != null ? `#${fmtInt(p.countryRank)} ${T.inCountry} · ` : ""}
+            {joined ? `${T.since} ${joined}` : `id ${p.id}`}
           </div>
           <div className="uprof__chips">
             <span className="uprof__chip is-pp">
               {p.pp != null && Number.isFinite(p.pp) ? p.pp.toFixed(0) : "—"} pp
             </span>
-            <span className="uprof__chip">#{p.globalRank != null ? fmtInt(p.globalRank) : "—"} global</span>
-            <span className="uprof__chip">lvl {p.level ?? "—"}</span>
+            <span className="uprof__chip">#{p.globalRank != null ? fmtInt(p.globalRank) : "—"} {T.global}</span>
+            <span className="uprof__chip">{T.lvl} {p.level ?? "—"}</span>
           </div>
         </div>
         <div className="uprof__actions">
           {onBack && (
             <button type="button" className="imaps__ghost" onClick={onBack}>
-              ← Назад
+              {T.back}
             </button>
           )}
           <button
@@ -212,30 +284,30 @@ export function UserProfile({
             className="imaps__ghost"
             onClick={() => onOpenUrl(`https://osu.ppy.sh/users/${p.id}`)}
           >
-            Профиль на osu.ppy.sh
+            {T.osuProfile}
           </button>
         </div>
       </div>
 
       <div className="uprof__stats">
         <div className="uprof__stat is-highlight">
-          <span>PP</span>
+          <span>{T.pp}</span>
           <b>{p.pp != null && Number.isFinite(p.pp) ? p.pp.toFixed(0) : "—"}</b>
         </div>
         <div className="uprof__stat">
-          <span>Глобальный ранг</span>
+          <span>{T.globalRank}</span>
           <b>{fmtRank(p.globalRank)}</b>
         </div>
         <div className="uprof__stat">
-          <span>Ранг в стране</span>
+          <span>{T.countryRank}</span>
           <b>{fmtRank(p.countryRank)}</b>
         </div>
         <div className="uprof__stat">
-          <span>Точность</span>
+          <span>{T.accuracy}</span>
           <b>{fmtAcc(p.accuracy, false)}</b>
         </div>
         <div className="uprof__stat">
-          <span>Уровень</span>
+          <span>{T.level}</span>
           <b>{p.level ?? "—"}</b>
           {levelPct != null && (
             <i className="uprof__levelbar">
@@ -244,23 +316,23 @@ export function UserProfile({
           )}
         </div>
         <div className="uprof__stat">
-          <span>Сыграно карт</span>
+          <span>{T.playCount}</span>
           <b>{p.playCount != null ? fmtInt(p.playCount) : "—"}</b>
         </div>
         <div className="uprof__stat">
-          <span>Время в игре</span>
-          <b>{fmtPlayTime(p.playTime)}</b>
+          <span>{T.playTime}</span>
+          <b>{fmtPlayTime(p.playTime, T)}</b>
         </div>
         <div className="uprof__stat">
-          <span>Макс. комбо</span>
+          <span>{T.maxCombo}</span>
           <b>{p.maximumCombo != null ? `${fmtInt(p.maximumCombo)}x` : "—"}</b>
         </div>
         <div className="uprof__stat">
-          <span>Всего хитов</span>
+          <span>{T.totalHits}</span>
           <b>{p.totalHits != null ? fmtInt(p.totalHits) : "—"}</b>
         </div>
         <div className="uprof__stat">
-          <span>Ranked score</span>
+          <span>{T.rankedScore}</span>
           <b>{p.rankedScore != null ? fmtInt(p.rankedScore) : "—"}</b>
         </div>
       </div>
@@ -271,18 +343,16 @@ export function UserProfile({
           <span className="uprof__grade is-s">S <b>{fmtInt((grades.s ?? 0) + (grades.sh ?? 0))}</b></span>
           <span className="uprof__grade is-a">A <b>{fmtInt(grades.a ?? 0)}</b></span>
           {p.replaysWatched != null && p.replaysWatched > 0 && (
-            <span className="uprof__grade-note">реплеев просмотрено: {fmtInt(p.replaysWatched)}</span>
+            <span className="uprof__grade-note">{T.replaysWatched(fmtInt(p.replaysWatched))}</span>
           )}
         </div>
       )}
 
-      <div className="uprof__section-title">Лучшие скоры</div>
+      <div className="uprof__section-title">{T.topScores}</div>
       <div className="uprof__scores">
         {data.topScores.length === 0 ? (
           <div className="uprof__empty">
-            {data.scoresError
-              ? `Не удалось загрузить скоры: ${data.scoresError}`
-              : "Нет доступных скоров."}
+            {data.scoresError ? T.scoresFailed(data.scoresError) : T.noScores}
           </div>
         ) : (
           data.topScores.map((s, i) => (
@@ -291,6 +361,7 @@ export function UserProfile({
               s={s}
               onOpenUrl={onOpenUrl}
               onOpenScore={onOpenScore}
+              T={T}
             />
           ))
         )}

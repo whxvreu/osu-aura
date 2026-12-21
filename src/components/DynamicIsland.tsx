@@ -8,12 +8,56 @@ import {
 } from "react";
 import { api, IS_TAURI, mockPointer } from "../api";
 import { clamp, fmtInt, fmtPp, fmtTime } from "../format";
+import { dict, useLang } from "../i18n";
 import { useApp, useLayout } from "../store";
 import { MapSearch } from "./MapSearch";
 import { Visualizer } from "./Visualizer";
 
 const RING_R = 24;
 const RING_C = 2 * Math.PI * RING_R;
+
+const RU = {
+  offline: "osu! не запущен",
+  demoMode: "Демо-режим",
+  standard: "osu!standard",
+  offlineHint: "Ctrl+Alt+O — настройки и демо",
+  demoHint: "Синтетическое демо · реальные карты",
+  noMap: "Нет данных карты",
+  searchTitle: "osu! Aura · поиск",
+  searchSub: "Карты, игроки и профили · скачивание карт сразу в osu! · клик вне панели или Esc закроет",
+  acc: "ACCURACY",
+  score: "SCORE",
+  ppResult: "PP ЗА СКОР",
+  ppLive: "LIVE PP",
+  combo: "COMBO",
+  mapMax: "map",
+  max: "max",
+  noHits: "no hits yet",
+  ppForScore: (pp: string) => `PP за этот скор: ${pp} pp`,
+  closeSearchLabel: "Закрыть поиск карт",
+  closeEsc: "Закрыть (Esc)",
+};
+const EN: typeof RU = {
+  offline: "osu! is not running",
+  demoMode: "Demo mode",
+  standard: "osu!standard",
+  offlineHint: "Ctrl+Alt+O — settings & demo",
+  demoHint: "Synthetic demo · real beatmaps",
+  noMap: "No beatmap data",
+  searchTitle: "osu! Aura · search",
+  searchSub: "Beatmaps, players & profiles · downloads open right in osu! · click outside or Esc to close",
+  acc: "ACCURACY",
+  score: "SCORE",
+  ppResult: "PP FOR SCORE",
+  ppLive: "LIVE PP",
+  combo: "COMBO",
+  mapMax: "map",
+  max: "max",
+  noHits: "no hits yet",
+  ppForScore: (pp: string) => `PP for this score: ${pp} pp`,
+  closeSearchLabel: "Close beatmap search",
+  closeEsc: "Close (Esc)",
+};
 
 interface DynamicIslandProps {
   /** First launch without saved OAuth keys: open the map panel with the key prompt. */
@@ -24,6 +68,8 @@ interface DynamicIslandProps {
 export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: DynamicIslandProps) {
   const snapshot = useApp((s) => s.snapshot);
   const editMode = useApp((s) => s.editMode);
+  const lang = useLang();
+  const T = dict(lang, RU, EN);
   const bgData = useApp((s) =>
     s.snapshot.map ? s.media[s.snapshot.map.key]?.bgData ?? null : null,
   );
@@ -242,21 +288,19 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
   const defaultTitle = map?.title?.trim()
     ? map.title
     : offline
-      ? "osu! не запущен"
+      ? T.offline
       : demo
-        ? "Демо-режим"
-        : "osu!standard";
+        ? T.demoMode
+        : T.standard;
   const defaultSubtitle = map
     ? `${map.artist} · ${map.version}`
     : offline
-      ? "Ctrl+Alt+O — настройки и демо"
+      ? T.offlineHint
       : demo
-        ? "Синтетическое демо · реальные карты"
-        : "Нет данных карты";
-  const title = browserOpen ? "osu! Aura · поиск" : defaultTitle;
-  const subtitle = browserOpen
-    ? "Карты, игроки и профили · скачивание карт сразу в osu! · клик вне панели или Esc закроет"
-    : defaultSubtitle;
+        ? T.demoHint
+        : T.noMap;
+  const title = browserOpen ? T.searchTitle : defaultTitle;
+  const subtitle = browserOpen ? T.searchSub : defaultSubtitle;
 
   const modsLabel =
     !browserOpen && map && map.modsStr && map.modsStr !== "NM" ? map.modsStr : null;
@@ -341,8 +385,8 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
             <button
               type="button"
               className="island__close"
-              aria-label="Закрыть поиск карт"
-              title="Закрыть (Esc)"
+              aria-label={T.closeSearchLabel}
+              title={T.closeEsc}
               onClick={closeSearch}
             >
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
@@ -366,19 +410,19 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
             <div className="island__stats">
               <div className="istat">
                 <div className="istat__label">
-                  ACCURACY
+                  {T.acc}
                   <span className="istat__grade">{grade}</span>
                 </div>
                 <div className="istat__value">{accText}</div>
                 <div className="istat__sub">
                   {total > 0
                     ? `${fmtInt(dispHits.n300)} / ${fmtInt(dispHits.n100)} / ${fmtInt(dispHits.n50)}`
-                    : "no hits yet"}
+                    : T.noHits}
                 </div>
               </div>
 
               <div className="istat">
-                <div className="istat__label">SCORE</div>
+                <div className="istat__label">{T.score}</div>
                 <div className="istat__value istat__value--score">{fmtInt(dispScore)}</div>
                 <div className="istat__sub">
                   {map ? `${map.stars.toFixed(2)}★ · ${Math.round(map.bpm)} BPM` : "—"}
@@ -387,7 +431,7 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
 
               <div className="istat">
                 <div className="istat__label">
-                  {isResult ? "PP ЗА СКОР" : "LIVE PP"}
+                  {isResult ? T.ppResult : T.ppLive}
                   {!isResult && delta !== 0 && (
                     <span className={`istat__delta ${delta > 0 ? "is-up" : "is-down"}`}>
                       {delta > 0 ? "+" : ""}
@@ -403,7 +447,7 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
               </div>
 
               <div className="istat">
-                <div className="istat__label">COMBO</div>
+                <div className="istat__label">{T.combo}</div>
                 <div className="istat__value">
                   {fmtInt(dispCombo)}
                   <span className="istat__unit">x</span>
@@ -411,9 +455,9 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
                 <div className="istat__sub">
                   {isResult
                     ? map
-                      ? `map ${fmtInt(map.maxCombo)}x`
+                      ? `${T.mapMax} ${fmtInt(map.maxCombo)}x`
                       : "max combo"
-                    : `max ${fmtInt(gp.maxCombo)}x${map ? ` · map ${fmtInt(map.maxCombo)}x` : ""}`}
+                    : `${T.max} ${fmtInt(gp.maxCombo)}x${map ? ` · ${T.mapMax} ${fmtInt(map.maxCombo)}x` : ""}`}
                 </div>
               </div>
             </div>
@@ -497,7 +541,7 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
       {!expanded && !active && isResult && (
         <div
           className="island-side island-side--pp"
-          title={`PP за этот скор: ${fmtPp(result.pp)} pp`}
+          title={T.ppForScore(fmtPp(result.pp))}
         >
           <span className="island-side__label">PP</span>
           <span className="island-side__value">{fmtPp(result.pp)}</span>

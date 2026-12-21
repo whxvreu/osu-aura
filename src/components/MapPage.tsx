@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { fmtInt } from "../format";
+import { dict, useLang } from "../i18n";
 import type {
   DownloadUpdate,
   OsuBeatmapDiff,
@@ -30,20 +31,83 @@ const STATUS_LABEL: Record<string, string> = {
   mine: "Mine",
 };
 
-function humanError(raw: string): string {
+const RU = {
+  supporterOnly: "Этот фильтр лидерборда доступен только с тегом osu!supporter. Выбери «Глобальный».",
+  cloudflare: "osu! API сейчас недоступен: Cloudflare блокирует запрос (403). Попробуй позже.",
+  unauth: "Сессия osu! истекла — перезайди через браузер.",
+  notFound: "Не найдено (404).",
+  unknown: "Неизвестная ошибка",
+  loadingMap: "Загружаем страницу карты…",
+  loadFailed: "Не удалось открыть карту",
+  empty: "Пустой ответ",
+  retry: "Повторить",
+  mappedBy: "mapped by",
+  totalScores: "всего скоров:",
+  leaderboard: "Лидерборд",
+  global: "Глобальный",
+  country: "Страна",
+  countryHint: "Лидерборд по стране профиля (нужен osu!supporter)",
+  pickDiff: "Выбери сложность, чтобы увидеть лидерборд.",
+  loadingLb: "Загружаем лидерборд…",
+  globalLb: "Глобальный лидерборд",
+  noScores: "На этой сложности пока нет скоров.",
+  noStd: "У этой карты нет сложностей osu!standard.",
+  download: "↓ Скачать .osz",
+  importing: "Импорт…",
+  done: "✓ В osu!",
+  retryDl: "Повторить",
+  openOsu: "Открыть на osu.ppy.sh",
+  openProfile: "Открыть профиль игрока",
+  openScore: "Профиль игрока",
+  inFavourites: "В избранном",
+  playsTitle: "Сыграно раз",
+};
+const EN: typeof RU = {
+  supporterOnly: "This leaderboard filter requires the osu!supporter tag. Switch to “Global”.",
+  cloudflare: "osu! API is unavailable: Cloudflare blocks the request (403). Try again later.",
+  unauth: "osu! session expired — sign in via browser again.",
+  notFound: "Not found (404).",
+  unknown: "Unknown error",
+  loadingMap: "Loading beatmap page…",
+  loadFailed: "Failed to open beatmap",
+  empty: "Empty response",
+  retry: "Retry",
+  mappedBy: "mapped by",
+  totalScores: "scores total:",
+  leaderboard: "Leaderboard",
+  global: "Global",
+  country: "Country",
+  countryHint: "Country leaderboard (requires osu!supporter)",
+  pickDiff: "Pick a difficulty to see its leaderboard.",
+  loadingLb: "Loading leaderboard…",
+  globalLb: "Global leaderboard",
+  noScores: "No scores on this difficulty yet.",
+  noStd: "This beatmap has no osu!standard difficulties.",
+  download: "↓ Download .osz",
+  importing: "Importing…",
+  done: "✓ In osu!",
+  retryDl: "Retry",
+  openOsu: "Open on osu.ppy.sh",
+  openProfile: "Open player profile",
+  openScore: "Player profile",
+  inFavourites: "Favourites",
+  playsTitle: "Plays",
+};
+
+function humanError(raw: string, T: typeof RU): string {
   let msg = raw;
   if (msg.includes("supporter") || msg.includes("osu!supporter")) {
-    return "Этот фильтр лидерборда доступен только с тегом osu!supporter. Выбери «Глобальный».";
+    return T.supporterOnly;
   }
   if (msg.includes("Cloudflare")) {
-    return "osu! API сейчас недоступен: Cloudflare блокирует запрос (403). Попробуй позже.";
+    return T.cloudflare;
   }
   if (msg === "UNAUTHORIZED" || msg.includes("Требуется вход")) {
-    return "Сессия osu! истекла — перезайди через браузер.";
+    return T.unauth;
   }
-  if (/not found|404/i.test(msg)) return "Не найдено (404).";
+  if (/not found|404/i.test(msg)) return T.notFound;
   msg = msg.replace(/^Error:\s*/i, "");
-  return msg || "Неизвестная ошибка";
+  return msg || T.unknown;
 }
 
 function flag(code?: string | null): string {
@@ -101,9 +165,11 @@ function plainDescription(src: string): string {
 function ScoreRow({
   s,
   onOpenUser,
+  T,
 }: {
   s: OsuBeatmapScore;
   onOpenUser: (user: string) => void;
+  T: typeof RU;
 }) {
   const mods = s.mods && s.mods !== "NM" ? s.mods : "";
   const date = fmtDate(s.createdAt);
@@ -116,7 +182,7 @@ function ScoreRow({
         <button
           type="button"
           className="lrow__user"
-          title="Открыть профиль игрока"
+          title={T.openProfile}
           onClick={() => onOpenUser(String(s.user.id))}
         >
           <span className="lrow__avatar">
@@ -160,6 +226,7 @@ export function MapPage({
   download,
   onDownload,
 }: MapPageProps) {
+  const T = dict(useLang(), RU, EN);
   const [detail, setDetail] = useState<OsuBeatmapsetDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -194,7 +261,7 @@ export function MapPage({
       })
       .catch((e) => {
         if (!alive) return;
-        setError(humanError(String(e)));
+        setError(humanError(String(e), T));
         setLoading(false);
       });
     return () => {
@@ -220,7 +287,7 @@ export function MapPage({
       })
       .catch((e) => {
         if (!alive) return;
-        setScoresError(humanError(String(e)));
+        setScoresError(humanError(String(e), T));
         setScoresLoading(false);
       });
     return () => {
@@ -234,17 +301,17 @@ export function MapPage({
         <svg className="imaps__spin" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
           <path d="M12 3a9 9 0 1 0 9 9" />
         </svg>
-        <div className="imaps__state-sub">Загружаем страницу карты…</div>
+        <div className="imaps__state-sub">{T.loadingMap}</div>
       </div>
     );
   }
   if (error || !detail) {
     return (
       <div className="imaps__state">
-        <div className="imaps__state-title">Не удалось открыть карту</div>
-        <div className="imaps__state-sub">{error ?? "Пустой ответ"}</div>
+        <div className="imaps__state-title">{T.loadFailed}</div>
+        <div className="imaps__state-sub">{error ?? T.empty}</div>
         <button type="button" className="imaps__primary" onClick={() => setReloadKey((k) => k + 1)}>
-          Повторить
+          {T.retry}
         </button>
       </div>
     );
@@ -290,15 +357,15 @@ export function MapPage({
           </div>
           <div className="mprof__sub">
             <span className={`mset__status is-${detail.status}`}>{statusText}</span>
-            <span>mapped by {detail.creator}</span>
+            <span>{T.mappedBy} {detail.creator}</span>
             {year && Number.isFinite(year) && <span>{year}</span>}
           </div>
           <div className="mprof__badges">
             {typeof detail.favouriteCount === "number" && (
-              <span title="В избранном">♥ {fmtInt(detail.favouriteCount)}</span>
+              <span title={T.inFavourites}>♥ {fmtInt(detail.favouriteCount)}</span>
             )}
             {typeof detail.playCount === "number" && (
-              <span title="Сыграно раз">▶ {fmtInt(detail.playCount)}</span>
+              <span title={T.playsTitle}>▶ {fmtInt(detail.playCount)}</span>
             )}
             {typeof detail.bpm === "number" && detail.bpm > 0 && (
               <span>{Math.round(detail.bpm)} BPM</span>
@@ -318,7 +385,7 @@ export function MapPage({
             className={`mset__dl mprof__dl ${dl ? `is-${dl.phase}` : ""}`}
             disabled={dl?.phase === "downloading" || dl?.phase === "importing"}
             onClick={() => onDownload(detail.id)}
-            title={dl?.phase === "error" ? dl.error ?? "Ошибка загрузки" : "Скачать .osz и открыть в osu!"}
+            title={dl?.phase === "error" ? dl.error ?? T.retryDl : T.download}
           >
             {dl?.phase === "downloading" ? (
               <>
@@ -326,13 +393,13 @@ export function MapPage({
                 <span className="mset__dl-label">{dlPct != null ? `${dlPct}%` : "…"}</span>
               </>
             ) : dl?.phase === "importing" ? (
-              <span className="mset__dl-label">Импорт…</span>
+              <span className="mset__dl-label">{T.importing}</span>
             ) : dl?.phase === "done" ? (
-              <span className="mset__dl-label">✓ В osu!</span>
+              <span className="mset__dl-label">{T.done}</span>
             ) : dl?.phase === "error" ? (
-              <span className="mset__dl-label">Повторить</span>
+              <span className="mset__dl-label">{T.retryDl}</span>
             ) : (
-              <span className="mset__dl-label">↓ Скачать .osz</span>
+              <span className="mset__dl-label">{T.download}</span>
             )}
           </button>
           <button
@@ -340,7 +407,7 @@ export function MapPage({
             className="imaps__ghost"
             onClick={() => onOpenUrl(`https://osu.ppy.sh/beatmapsets/${detail.id}`)}
           >
-            Открыть на osu.ppy.sh
+            {T.openOsu}
           </button>
         </div>
       </div>
@@ -349,7 +416,7 @@ export function MapPage({
 
       <div className="mprof__diffs">
         {std.length === 0 ? (
-          <span className="mprof__note">У этой карты нет сложностей osu!standard.</span>
+          <span className="mprof__note">{T.noStd}</span>
         ) : (
           std.map((b) => (
             <button
@@ -370,7 +437,7 @@ export function MapPage({
       <div className="mprof__lbhead">
         <div className="mprof__lbinfo">
           <div className="mprof__lbtitle">
-            Лидерборд{selected ? ` · ${selected.version}` : ""}
+            {T.leaderboard}{selected ? ` · ${selected.version}` : ""}
           </div>
           {selected && (
             <div className="mprof__lbmeta">
@@ -380,11 +447,11 @@ export function MapPage({
               <span>HP {selected.hp ?? "—"}</span>
               {selected.maxCombo != null && <span>max {fmtInt(selected.maxCombo)}x</span>}
               {selected.playcount != null && <span>▶ {fmtInt(selected.playcount)}</span>}
-              {scores?.total != null && <span>всего скоров: {fmtInt(scores.total)}</span>}
+              {scores?.total != null && <span>{T.totalScores} {fmtInt(scores.total)}</span>}
             </div>
           )}
         </div>
-        <div className="mprof__lbtoggle" role="tablist" aria-label="Тип лидерборда">
+        <div className="mprof__lbtoggle" role="tablist" aria-label={T.leaderboard}>
           <button
             type="button"
             role="tab"
@@ -392,30 +459,30 @@ export function MapPage({
             className={lbType === "global" ? "is-active" : ""}
             onClick={() => setLbType("global")}
           >
-            Глобальный
+            {T.global}
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={lbType === "country"}
             className={lbType === "country" ? "is-active" : ""}
-            title="Лидерборд по стране профиля (нужен osu!supporter)"
+            title={T.countryHint}
             onClick={() => setLbType("country")}
           >
-            Страна
+            {T.country}
           </button>
         </div>
       </div>
 
       <div className="mprof__scores">
         {!selected ? (
-          <div className="mprof__note">Выбери сложность, чтобы увидеть лидерборд.</div>
+          <div className="mprof__note">{T.pickDiff}</div>
         ) : scoresLoading ? (
           <div className="mprof__loading">
             <svg className="imaps__spin" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
               <path d="M12 3a9 9 0 1 0 9 9" />
             </svg>
-            Загружаем лидерборд…
+            {T.loadingLb}
           </div>
         ) : scoresError ? (
           <div className="mprof__error">
@@ -425,14 +492,14 @@ export function MapPage({
               className="imaps__ghost"
               onClick={() => (lbType === "country" ? setLbType("global") : setScoresReload((k) => k + 1))}
             >
-              {lbType === "country" ? "Глобальный лидерборд" : "Повторить"}
+              {lbType === "country" ? T.globalLb : T.retry}
             </button>
           </div>
         ) : !scores || scores.scores.length === 0 ? (
-          <div className="mprof__note">На этой сложности пока нет скоров.</div>
+          <div className="mprof__note">{T.noScores}</div>
         ) : (
           scores.scores.map((s, i) => (
-            <ScoreRow key={`${s.position}-${i}`} s={s} onOpenUser={onOpenUser} />
+            <ScoreRow key={`${s.position}-${i}`} s={s} onOpenUser={onOpenUser} T={T} />
           ))
         )}
       </div>

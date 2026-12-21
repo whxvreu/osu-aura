@@ -14,6 +14,7 @@ import type {
   OsuUserProfileData,
   OsuUserSearchResult,
   Snapshot,
+  UpdateStatus,
 } from "./types";
 import * as mock from "./mock";
 
@@ -90,6 +91,26 @@ export async function getDiscordPrefs(): Promise<DiscordPrefs> {
 export async function setDiscordPrefs(prefs: DiscordPrefs): Promise<DiscordPrefs> {
   if (!IS_TAURI) return prefs;
   return invoke<DiscordPrefs>("set_discord_prefs", { prefs });
+}
+
+export async function appVersion(): Promise<string> {
+  if (!IS_TAURI) return "1.0.0";
+  return invoke<string>("app_version");
+}
+
+export async function updateStatus(): Promise<UpdateStatus> {
+  if (!IS_TAURI) return { phase: "idle", current: "1.0.0" };
+  return invoke<UpdateStatus>("update_status");
+}
+
+export async function checkUpdate(): Promise<void> {
+  if (!IS_TAURI) return;
+  await invoke("check_update");
+}
+
+export async function onUpdateStatus(cb: (s: UpdateStatus) => void): Promise<Unsub> {
+  if (!IS_TAURI) return () => {};
+  return listenTauri<UpdateStatus>("update-status", cb);
 }
 
 export async function setOverlayInteractive(on: boolean): Promise<void> {
@@ -286,6 +307,10 @@ export const api = {
   setHoldMs,
   getDiscordPrefs,
   setDiscordPrefs,
+  appVersion,
+  updateStatus,
+  checkUpdate,
+  onUpdateStatus,
   setOverlayInteractive,
   oauthStatus,
   oauthSaveCredentials,

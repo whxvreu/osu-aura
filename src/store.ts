@@ -168,6 +168,8 @@ interface LayoutData {
   visible: Record<WidgetId, boolean>;
 }
 
+export type Lang = "ru" | "en";
+
 interface LayoutState extends LayoutData {
   snapGrid: boolean;
   glow: boolean;
@@ -175,6 +177,8 @@ interface LayoutState extends LayoutData {
   /** Size of the map search panel opened from the island (CSS px). */
   panelW: number;
   panelH: number;
+  /** Interface language (global, not per profile). */
+  lang: Lang;
 }
 
 export interface ProfileData extends LayoutData {
@@ -221,6 +225,7 @@ function loadStored(w: number, h: number): LayoutState {
     holdMs: 700,
     panelW: 760,
     panelH: 560,
+    lang: "ru",
   };
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -251,6 +256,7 @@ function loadStored(w: number, h: number): LayoutState {
         typeof parsed.panelH === "number" && Number.isFinite(parsed.panelH)
           ? clamp(Math.round(parsed.panelH / 20) * 20, 400, 960)
           : 560,
+      lang: parsed.lang === "en" ? "en" : "ru",
     };
   } catch {
     return fallback;
@@ -324,6 +330,7 @@ function saveBase(s: LayoutState) {
         holdMs: s.holdMs,
         panelW: s.panelW,
         panelH: s.panelH,
+        lang: s.lang,
       }),
     );
   } catch {
@@ -355,6 +362,7 @@ interface LayoutStore extends LayoutState, ProfilesState {
   setGlow: (v: boolean) => void;
   setHoldMs: (ms: number) => void;
   setPanelSize: (w: number, h: number) => void;
+  setLang: (lang: Lang) => void;
   bringToFront: (id: WidgetId) => void;
   persist: () => void;
   reset: (w: number, h: number) => void;
@@ -432,6 +440,10 @@ export const useLayout = create<LayoutStore>((set, get) => {
         panelW: clamp(Math.round(w / 20) * 20, 560, 1280),
         panelH: clamp(Math.round(h / 20) * 20, 400, 960),
       });
+      saveBase(get());
+    },
+    setLang: (lang) => {
+      set({ lang });
       saveBase(get());
     },
     bringToFront: (id) =>

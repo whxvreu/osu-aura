@@ -1,6 +1,6 @@
 [package]
 name = "osu-aura-overlay"
-version = "0.1.0"
+version = "1.0.0"
 description = "Aura — Dynamic Island style overlay widgets for osu!standard"
 authors = ["vibecoddd"]
 edition = "2021"
@@ -21,6 +21,7 @@ rosu-pp = "4.0"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp", "webp"] }
 base64 = "0.22"
 ureq = { version = "2", default-features = false, features = ["native-tls"] }
+sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

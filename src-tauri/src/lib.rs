@@ -7,6 +7,7 @@ mod osu;
 mod osu_api;
 mod pp_engine;
 mod theme;
+mod updater;
 
 use hub::{apply_edit_mode, set_demo_mode};
 use std::path::PathBuf;
@@ -111,6 +112,7 @@ pub fn run() {
             input::spawn_overlay_visibility(handle.clone());
             hub::spawn_state_loop(handle.clone());
             discord::spawn(handle.clone());
+            updater::spawn(handle.clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -126,6 +128,9 @@ pub fn run() {
             discord::get_discord_prefs,
             discord::set_discord_prefs,
             discord::discord_status,
+            updater::app_version,
+            updater::update_status,
+            updater::check_update,
             osu_api::oauth_status,
             osu_api::oauth_save_credentials,
             osu_api::oauth_login,

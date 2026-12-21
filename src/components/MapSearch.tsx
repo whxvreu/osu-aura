@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, IS_TAURI } from "../api";
 import { fmtInt } from "../format";
+import { dict, useLang } from "../i18n";
 import { Dropdown, type DropdownOption } from "./Dropdown";
 import { MapPage } from "./MapPage";
 import { UserProfile } from "./UserProfile";
@@ -19,19 +20,9 @@ const STATUS_FILTERS: DropdownOption[] = [
   { value: "loved", label: "Loved" },
   { value: "pending", label: "Pending" },
   { value: "graveyard", label: "Graveyard" },
-  { value: "", label: "Любой статус" },
-];
-
-const SORTS: DropdownOption[] = [
-  { value: "ranked_descending", label: "Новые" },
-  { value: "ranked_ascending", label: "Старые" },
-  { value: "favourites_descending", label: "Популярные" },
-  { value: "plays_descending", label: "Играемые" },
-  { value: "title_ascending", label: "По названию" },
 ];
 
 const GENRES: DropdownOption[] = [
-  { value: "0", label: "Любой жанр" },
   { value: "2", label: "Video Game" },
   { value: "3", label: "Anime" },
   { value: "4", label: "Rock" },
@@ -47,7 +38,6 @@ const GENRES: DropdownOption[] = [
 ];
 
 const LANGUAGES: DropdownOption[] = [
-  { value: "0", label: "Любой язык" },
   { value: "2", label: "English" },
   { value: "3", label: "Chinese" },
   { value: "4", label: "French" },
@@ -63,59 +53,269 @@ const LANGUAGES: DropdownOption[] = [
   { value: "14", label: "Other" },
 ];
 
-const COUNTRIES: DropdownOption[] = [
-  { value: "", label: "Весь мир" },
-  { value: "RU", label: "🇷🇺 Россия" },
-  { value: "UA", label: "🇺🇦 Украина" },
-  { value: "KZ", label: "🇰🇿 Казахстан" },
-  { value: "BY", label: "🇧🇾 Беларусь" },
-  { value: "US", label: "🇺🇸 США" },
-  { value: "GB", label: "🇬🇧 Великобритания" },
-  { value: "CA", label: "🇨🇦 Канада" },
-  { value: "AU", label: "🇦🇺 Австралия" },
-  { value: "KR", label: "🇰🇷 Корея" },
-  { value: "JP", label: "🇯🇵 Япония" },
-  { value: "CN", label: "🇨🇳 Китай" },
-  { value: "TW", label: "🇹🇼 Тайвань" },
-  { value: "HK", label: "🇭🇰 Гонконг" },
-  { value: "SG", label: "🇸🇬 Сингапур" },
-  { value: "MY", label: "🇲🇾 Малайзия" },
-  { value: "ID", label: "🇮🇩 Индонезия" },
-  { value: "PH", label: "🇵🇭 Филиппины" },
-  { value: "TH", label: "🇹🇭 Таиланд" },
-  { value: "VN", label: "🇻🇳 Вьетнам" },
-  { value: "IN", label: "🇮🇳 Индия" },
-  { value: "PL", label: "🇵🇱 Польша" },
-  { value: "DE", label: "🇩🇪 Германия" },
-  { value: "FR", label: "🇫🇷 Франция" },
-  { value: "IT", label: "🇮🇹 Италия" },
-  { value: "ES", label: "🇪🇸 Испания" },
-  { value: "PT", label: "🇵🇹 Португалия" },
-  { value: "NL", label: "🇳🇱 Нидерланды" },
-  { value: "BE", label: "🇧🇪 Бельгия" },
-  { value: "SE", label: "🇸🇪 Швеция" },
-  { value: "NO", label: "🇳🇴 Норвегия" },
-  { value: "FI", label: "🇫🇮 Финляндия" },
-  { value: "DK", label: "🇩🇰 Дания" },
-  { value: "CZ", label: "🇨🇿 Чехия" },
-  { value: "SK", label: "🇸🇰 Словакия" },
-  { value: "RO", label: "🇷🇴 Румыния" },
-  { value: "HU", label: "🇭🇺 Венгрия" },
-  { value: "BG", label: "🇧🇬 Болгария" },
-  { value: "RS", label: "🇷🇸 Сербия" },
-  { value: "HR", label: "🇭🇷 Хорватия" },
-  { value: "LT", label: "🇱🇹 Литва" },
-  { value: "LV", label: "🇱🇻 Латвия" },
-  { value: "EE", label: "🇪🇪 Эстония" },
-  { value: "TR", label: "🇹🇷 Турция" },
-  { value: "IL", label: "🇮🇱 Израиль" },
-  { value: "BR", label: "🇧🇷 Бразилия" },
-  { value: "AR", label: "🇦🇷 Аргентина" },
-  { value: "CL", label: "🇨🇱 Чили" },
-  { value: "MX", label: "🇲🇽 Мексика" },
-  { value: "NZ", label: "🇳🇿 Новая Зеландия" },
-  { value: "ZA", label: "🇿🇦 ЮАР" },
+const COUNTRY_LIST: Array<[string, string, string]> = [
+  ["RU", "Россия", "Russia"],
+  ["UA", "Украина", "Ukraine"],
+  ["KZ", "Казахстан", "Kazakhstan"],
+  ["BY", "Беларусь", "Belarus"],
+  ["US", "США", "United States"],
+  ["GB", "Великобритания", "United Kingdom"],
+  ["CA", "Канада", "Canada"],
+  ["AU", "Австралия", "Australia"],
+  ["KR", "Корея", "South Korea"],
+  ["JP", "Япония", "Japan"],
+  ["CN", "Китай", "China"],
+  ["TW", "Тайвань", "Taiwan"],
+  ["HK", "Гонконг", "Hong Kong"],
+  ["SG", "Сингапур", "Singapore"],
+  ["MY", "Малайзия", "Malaysia"],
+  ["ID", "Индонезия", "Indonesia"],
+  ["PH", "Филиппины", "Philippines"],
+  ["TH", "Таиланд", "Thailand"],
+  ["VN", "Вьетнам", "Vietnam"],
+  ["IN", "Индия", "India"],
+  ["PL", "Польша", "Poland"],
+  ["DE", "Германия", "Germany"],
+  ["FR", "Франция", "France"],
+  ["IT", "Италия", "Italy"],
+  ["ES", "Испания", "Spain"],
+  ["PT", "Португалия", "Portugal"],
+  ["NL", "Нидерланды", "Netherlands"],
+  ["BE", "Бельгия", "Belgium"],
+  ["SE", "Швеция", "Sweden"],
+  ["NO", "Норвегия", "Norway"],
+  ["FI", "Финляндия", "Finland"],
+  ["DK", "Дания", "Denmark"],
+  ["CZ", "Чехия", "Czechia"],
+  ["SK", "Словакия", "Slovakia"],
+  ["RO", "Румыния", "Romania"],
+  ["HU", "Венгрия", "Hungary"],
+  ["BG", "Болгария", "Bulgaria"],
+  ["RS", "Сербия", "Serbia"],
+  ["HR", "Хорватия", "Croatia"],
+  ["LT", "Литва", "Lithuania"],
+  ["LV", "Латвия", "Latvia"],
+  ["EE", "Эстония", "Estonia"],
+  ["TR", "Турция", "Türkiye"],
+  ["IL", "Израиль", "Israel"],
+  ["BR", "Бразилия", "Brazil"],
+  ["AR", "Аргентина", "Argentina"],
+  ["CL", "Чили", "Chile"],
+  ["MX", "Мексика", "Mexico"],
+  ["NZ", "Новая Зеландия", "New Zealand"],
+  ["ZA", "ЮАР", "South Africa"],
 ];
+
+const RU = {
+  anyStatus: "Любой статус",
+  anyGenre: "Любой жанр",
+  anyLanguage: "Любой язык",
+  wholeWorld: "Весь мир",
+  sortNew: "Новые",
+  sortOld: "Старые",
+  sortFav: "Популярные",
+  sortPlays: "Играемые",
+  sortTitle: "По названию",
+  errCf: "osu! API сейчас недоступен: Cloudflare блокирует запрос (403). Попробуй позже или смени сеть/VPN.",
+  errSession: "Сессия osu! истекла — войди через браузер ещё раз.",
+  errKeys: "osu! не принял ключи (invalid_client). Проверь в приложении OAuth: Callback URL = http://127.0.0.1:17372/callback, Client ID и Client Secret.",
+  errGrant: "Код авторизации устарел — нажми «Открыть ссылку ещё раз» и войди заново.",
+  errNotFound: "Не найдено (404). Проверь ник или ID игрока.",
+  errUnknown: "Неизвестная ошибка",
+  mapsTab: "Карты",
+  usersTab: "Игроки",
+  myProfileTab: "Мой профиль",
+  profileWord: "профиль",
+  logout: "Выйти",
+  tabSearch: "Поиск",
+  tabPerf: "Performance",
+  tabScore: "Score",
+  subSearch: "Ник или ID игрока",
+  subPerf: "Рейтинг по PP",
+  subScore: "Рейтинг по очкам",
+  countryAria: "Страна",
+  mapsSearchPh: "Название, артист, маппер…",
+  statusAria: "Статус карт",
+  sortAria: "Сортировка",
+  filters: "Фильтры",
+  filtersTitle: "Жанр, язык, видео и сториборд",
+  video: "Видео",
+  storyboard: "Сториборд",
+  resetFilters: "Сбросить",
+  mapsLoading: "Ищем карты на osu!…",
+  mapsFailed: "Не удалось загрузить карты",
+  retry: "Повторить",
+  mapsEmptyTitle: "Ничего не найдено",
+  mapsEmptySub: "Попробуй изменить запрос, статус, жанр или сортировку.",
+  mappedBy: "mapped by",
+  inFavourites: "В избранном",
+  playsTitle: "Сыграно раз",
+  onlyOtherModes: "только другие режимы",
+  openMapPage: "Открыть страницу карты и лидерборд",
+  openOsu: "Открыть на osu.ppy.sh",
+  download: "Скачать",
+  downloadError: "Ошибка загрузки",
+  downloadHint: "Скачать .osz и открыть в osu!",
+  importing: "Импорт…",
+  inOsu: "В osu!",
+  loadMore: "Показать ещё",
+  loadingMore: "Загружаем…",
+  allMapsShown: "Это все найденные карты",
+  rankLoading: "Загружаем лидерборд…",
+  rankFailed: "Не удалось загрузить лидерборд",
+  rankEmptyTitle: "Лидерборд пуст",
+  rankEmptySub: "Попробуй выбрать другую страну или тип рейтинга.",
+  rankEnd: "Конец лидерборда",
+  games: (n: string) => `${n} игр`,
+  userSearchPh: "Ник игрока или ID…",
+  openProfileBtn: "Открыть профиль",
+  openProfileTitle: "Открыть профиль по введённому нику или ID",
+  userSearchTitle: "Поиск игроков osu!",
+  userSearchSub: "Введи ник или ID — покажем найденных игроков. Enter откроет профиль первого результата или точный ник.",
+  userSearching: "Ищем игроков…",
+  usersFailed: "Не удалось найти игроков",
+  openProfileOf: (n: string) => `Открыть профиль «${n}»`,
+  usersEmptyTitle: "Игроки не найдены",
+  usersEmptySub: "Проверь ник или попробуй открыть профиль напрямую по нику/ID.",
+  supporterTag: "supporter",
+  offlineTag: "не в сети",
+  profileGo: "Профиль →",
+  clear: "Очистить",
+  back: "Назад",
+  crumb: "Страница карты · описание и лидерборд",
+  statusErrTitle: "Не удалось получить статус входа",
+  reload: "Перезагрузить",
+  checkingApi: "Проверяем подключение к osu! API…",
+  keysTitle: "Ключи OAuth-приложения osu!",
+  loginTitle: "Вход в osu! через браузер",
+  keysPre: "Создай приложение на",
+  keysLink: "osu.ppy.sh → Account → OAuth Applications",
+  keysMid: ". Redirect URI:",
+  keysTail: "После сохранения ключей Aura сама откроет страницу авторизации в твоём браузере.",
+  errNeedCid: "Укажи Client ID (число из OAuth-приложения osu!).",
+  errNeedSecret: "Укажи Client Secret.",
+  cidPh: "например 12345",
+  secretSavedPh: "уже сохранён — оставь пустым",
+  secretPh: "40 символов",
+  saveAndLogin: "Сохранить и войти через браузер",
+  saving: "Сохраняем…",
+  waitingLogin: "Ожидаем вход в браузере…",
+  openLinkAgain: "Открыть ссылку ещё раз",
+  cancel: "Отмена",
+  loginBrowser: "Войти через браузер",
+  loginSubPre: "Вход откроется в твоём основном браузере. Если ты уже залогинен на osu.ppy.sh, останется только нажать",
+  loginSubPost: ". После этого вкладка сама сообщит об успехе.",
+  waitingBrowser: "Ожидаем подтверждение в браузере…",
+  editKeys: "Изменить ключи",
+  previewNote: "Превью-режим: поиск работает на мок-данных",
+  ariaSearch: "Поиск по osu!",
+  rankRowSupporter: "supporter",
+};
+const EN: typeof RU = {
+  anyStatus: "Any status",
+  anyGenre: "Any genre",
+  anyLanguage: "Any language",
+  wholeWorld: "Whole world",
+  sortNew: "Newest",
+  sortOld: "Oldest",
+  sortFav: "Most favourited",
+  sortPlays: "Most played",
+  sortTitle: "By title",
+  errCf: "osu! API is unavailable: Cloudflare blocks the request (403). Try again later or switch network/VPN.",
+  errSession: "osu! session expired — sign in via browser again.",
+  errKeys: "osu! rejected the keys (invalid_client). Check the OAuth app: Callback URL = http://127.0.0.1:17372/callback, Client ID and Client Secret.",
+  errGrant: "Authorization code expired — press “Open link again” and sign in once more.",
+  errNotFound: "Not found (404). Check the player nickname or ID.",
+  errUnknown: "Unknown error",
+  mapsTab: "Beatmaps",
+  usersTab: "Players",
+  myProfileTab: "My profile",
+  profileWord: "profile",
+  logout: "Log out",
+  tabSearch: "Search",
+  tabPerf: "Performance",
+  tabScore: "Score",
+  subSearch: "Player nickname or ID",
+  subPerf: "PP ranking",
+  subScore: "Score ranking",
+  countryAria: "Country",
+  mapsSearchPh: "Title, artist, mapper…",
+  statusAria: "Beatmap status",
+  sortAria: "Sort order",
+  filters: "Filters",
+  filtersTitle: "Genre, language, video & storyboard",
+  video: "Video",
+  storyboard: "Storyboard",
+  resetFilters: "Reset",
+  mapsLoading: "Searching osu! beatmaps…",
+  mapsFailed: "Failed to load beatmaps",
+  retry: "Retry",
+  mapsEmptyTitle: "Nothing found",
+  mapsEmptySub: "Try changing the query, status, genre or sort order.",
+  mappedBy: "mapped by",
+  inFavourites: "Favourites",
+  playsTitle: "Plays",
+  onlyOtherModes: "other modes only",
+  openMapPage: "Open beatmap page and leaderboard",
+  openOsu: "Open on osu.ppy.sh",
+  download: "Download",
+  downloadError: "Download error",
+  downloadHint: "Download .osz and open it in osu!",
+  importing: "Importing…",
+  inOsu: "In osu!",
+  loadMore: "Load more",
+  loadingMore: "Loading…",
+  allMapsShown: "Those are all found beatmaps",
+  rankLoading: "Loading leaderboard…",
+  rankFailed: "Failed to load leaderboard",
+  rankEmptyTitle: "Leaderboard is empty",
+  rankEmptySub: "Try another country or ranking type.",
+  rankEnd: "End of leaderboard",
+  games: (n: string) => `${n} plays`,
+  userSearchPh: "Player nickname or ID…",
+  openProfileBtn: "Open profile",
+  openProfileTitle: "Open the profile of the entered nickname or ID",
+  userSearchTitle: "osu! player search",
+  userSearchSub: "Type a nickname or ID to find players. Enter opens the first result or the exact nickname.",
+  userSearching: "Searching players…",
+  usersFailed: "Failed to find players",
+  openProfileOf: (n: string) => `Open profile “${n}”`,
+  usersEmptyTitle: "No players found",
+  usersEmptySub: "Check the nickname or open the profile directly by nickname/ID.",
+  supporterTag: "supporter",
+  offlineTag: "offline",
+  profileGo: "Profile →",
+  clear: "Clear",
+  back: "Back",
+  crumb: "Beatmap page · description & leaderboard",
+  statusErrTitle: "Failed to get sign-in status",
+  reload: "Reload",
+  checkingApi: "Checking osu! API connection…",
+  keysTitle: "osu! OAuth application keys",
+  loginTitle: "Sign in to osu! via browser",
+  keysPre: "Create an application at",
+  keysLink: "osu.ppy.sh → Account → OAuth Applications",
+  keysMid: ". Redirect URI:",
+  keysTail: "After saving the keys Aura will open the authorization page in your browser.",
+  errNeedCid: "Enter the Client ID (number from the osu! OAuth application).",
+  errNeedSecret: "Enter the Client Secret.",
+  cidPh: "e.g. 12345",
+  secretSavedPh: "already saved — leave empty",
+  secretPh: "40 characters",
+  saveAndLogin: "Save and sign in via browser",
+  saving: "Saving…",
+  waitingLogin: "Waiting for browser sign-in…",
+  openLinkAgain: "Open link again",
+  cancel: "Cancel",
+  loginBrowser: "Sign in via browser",
+  loginSubPre: "Sign-in opens in your default browser. If you are already logged in to osu.ppy.sh, just press",
+  loginSubPost: ". The tab will confirm when the authorization is done.",
+  waitingBrowser: "Waiting for browser confirmation…",
+  editKeys: "Edit keys",
+  previewNote: "Preview mode: search runs on mock data",
+  ariaSearch: "osu! search",
+  rankRowSupporter: "supporter",
+};
 
 function fmtCompact(n: number): string {
   if (!Number.isFinite(n)) return "—";
@@ -138,31 +338,31 @@ const STATUS_LABEL: Record<string, string> = {
   mine: "Mine",
 };
 
-function humanizeError(raw: string): string {
+function humanizeError(raw: string, T: typeof RU): string {
   let msg = raw;
   if (msg.includes("Cloudflare")) {
-    return "osu! API сейчас недоступен: Cloudflare блокирует запрос (403). Попробуй позже или смени сеть/VPN.";
+    return T.errCf;
   }
   if (msg === "UNAUTHORIZED" || msg.includes("Требуется вход")) {
-    return "Сессия osu! истекла — войди через браузер ещё раз.";
+    return T.errSession;
   }
   if (msg.includes("Client authentication failed") || msg.includes("invalid_client")) {
-    return "osu! не принял ключи (invalid_client). Проверь в приложении OAuth: Callback URL = http://127.0.0.1:17372/callback, Client ID и Client Secret.";
+    return T.errKeys;
   }
   if (msg.includes("invalid_grant")) {
-    return "Код авторизации устарел — нажми «Открыть ссылку ещё раз» и войди заново.";
+    return T.errGrant;
   }
   if (/not found|404/i.test(msg)) {
-    return "Не найдено (404). Проверь ник или ID игрока.";
+    return T.errNotFound;
   }
   msg = msg.replace(/^Error:\s*/i, "");
-  return msg || "Неизвестная ошибка";
+  return msg || T.errUnknown;
 }
 
 function fmtSize(bytes: number): string {
   if (bytes <= 0) return "";
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} КБ`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function fmtLength(seconds?: number): string | null {
@@ -280,6 +480,28 @@ type Tab = "maps" | "users" | "profile";
 type UsersView = { kind: "search" } | { kind: "profile"; user: string };
 
 export function MapSearch({ onClose }: { onClose: () => void }) {
+  const lang = useLang();
+  const T = dict(lang, RU, EN);
+  const statusOptions: DropdownOption[] = [
+    ...STATUS_FILTERS,
+    { value: "", label: T.anyStatus },
+  ];
+  const sortOptions: DropdownOption[] = [
+    { value: "ranked_descending", label: T.sortNew },
+    { value: "ranked_ascending", label: T.sortOld },
+    { value: "favourites_descending", label: T.sortFav },
+    { value: "plays_descending", label: T.sortPlays },
+    { value: "title_ascending", label: T.sortTitle },
+  ];
+  const genreOptions: DropdownOption[] = [{ value: "0", label: T.anyGenre }, ...GENRES];
+  const languageOptions: DropdownOption[] = [{ value: "0", label: T.anyLanguage }, ...LANGUAGES];
+  const countryOptions: DropdownOption[] = [
+    { value: "", label: T.wholeWorld },
+    ...COUNTRY_LIST.map(([code, ru, en]) => ({
+      value: code,
+      label: `${flag(code)} ${lang === "en" ? en : ru}`,
+    })),
+  ];
   const [oauth, setOauth] = useState<OAuthStatus | null>(null);
   const [statusErr, setStatusErr] = useState<string | null>(null);
   const [authErr, setAuthErr] = useState<string | null>(null);
@@ -370,7 +592,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
         setOauth(s);
         if (s.clientId) setClientId(s.clientId);
       })
-      .catch((e) => alive && setStatusErr(humanizeError(String(e))));
+      .catch((e) => alive && setStatusErr(humanizeError(String(e), T)));
     add(api.onOauthChanged((s) => {
       setOauth(s);
       setBusy(false);
@@ -382,7 +604,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
       }
     }));
     add(api.onOauthError((msg) => {
-      setAuthErr(humanizeError(msg));
+      setAuthErr(humanizeError(msg, T));
       setBusy(false);
     }));
     add(api.onOsuDownload((u) => {
@@ -437,7 +659,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
         setCursor(res.cursor_string ?? null);
       } catch (e) {
         if (my !== seq.current) return;
-        setError(humanizeError(String(e)));
+        setError(humanizeError(String(e), T));
         if (!append) setSets([]);
       } finally {
         if (my === seq.current) {
@@ -488,7 +710,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
         .catch((e) => {
           if (my !== userSeq.current) return;
           setUsers([]);
-          setUserError(humanizeError(String(e)));
+          setUserError(humanizeError(String(e), T));
           setUserLoading(false);
           setUserSearched(true);
         });
@@ -522,7 +744,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
       })
       .catch((e) => {
         if (!alive) return;
-        setProfileError(humanizeError(String(e)));
+        setProfileError(humanizeError(String(e), T));
         setProfileLoading(false);
       });
     return () => {
@@ -549,7 +771,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
         setRankNext(res.nextPage ?? null);
       } catch (e) {
         if (my !== rankSeq.current) return;
-        setRankError(humanizeError(String(e)));
+        setRankError(humanizeError(String(e), T));
         if (!append) setRankUsers([]);
       } finally {
         if (my === rankSeq.current) {
@@ -571,11 +793,11 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
     const cid = clientId.trim();
     const csec = clientSecret.trim();
     if (!cid) {
-      setAuthErr("Укажи Client ID (число из OAuth-приложения osu!).");
+      setAuthErr(T.errNeedCid);
       return;
     }
     if (!csec && !(oauth?.hasSecret ?? false)) {
-      setAuthErr("Укажи Client Secret.");
+      setAuthErr(T.errNeedSecret);
       return;
     }
     setAuthErr(null);
@@ -587,7 +809,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
       setClientSecret("");
       await api.oauthLogin();
     } catch (e) {
-      setAuthErr(humanizeError(String(e)));
+      setAuthErr(humanizeError(String(e), T));
       setBusy(false);
     }
   };
@@ -598,7 +820,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
     try {
       await api.oauthLogin();
     } catch (e) {
-      setAuthErr(humanizeError(String(e)));
+      setAuthErr(humanizeError(String(e), T));
       setBusy(false);
     }
   };
@@ -635,7 +857,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
           phase: "error",
           received: 0,
           total: 0,
-          error: humanizeError(String(e)),
+          error: humanizeError(String(e), T),
         },
       }));
     }
@@ -662,10 +884,10 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
   if (statusErr) {
     body = (
       <div className="imaps__state">
-        <div className="imaps__state-title">Не удалось получить статус входа</div>
+        <div className="imaps__state-title">{T.statusErrTitle}</div>
         <div className="imaps__state-sub">{statusErr}</div>
         <button type="button" className="imaps__primary" onClick={() => window.location.reload()}>
-          Перезагрузить
+          {T.reload}
         </button>
       </div>
     );
@@ -673,7 +895,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
     body = (
       <div className="imaps__state">
         <OsuIcon name="spinner" size={26} />
-        <div className="imaps__state-sub">Проверяем подключение к osu! API…</div>
+        <div className="imaps__state-sub">{T.checkingApi}</div>
       </div>
     );
   } else if (!loggedIn) {
@@ -684,21 +906,20 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
             <OsuIcon name={showCredForm && !hasCreds ? "lock" : "user"} size={24} />
           </div>
           <div className="imaps__auth-title">
-            {!hasCreds || editCreds ? "Ключи OAuth-приложения osu!" : "Вход в osu! через браузер"}
+            {!hasCreds || editCreds ? T.keysTitle : T.loginTitle}
           </div>
           {!hasCreds || editCreds ? (
             <>
               <div className="imaps__auth-sub">
-                Создай приложение на{" "}
+                {T.keysPre}{" "}
                 <button
                   type="button"
                   className="imaps__link"
                   onClick={() => void api.openUrl("https://osu.ppy.sh/home/account/edit")}
                 >
-                  osu.ppy.sh → Account → OAuth Applications
+                  {T.keysLink}
                 </button>
-                . Redirect URI: <code>http://127.0.0.1:17372/callback</code>. После сохранения ключей
-                Aura сама откроет страницу авторизации в твоём браузере.
+                {T.keysMid} <code>http://127.0.0.1:17372/callback</code>{T.keysTail}
               </div>
               <div className="imaps__form">
                 <label className="imaps__field">
@@ -706,7 +927,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                   <input
                     value={clientId}
                     onChange={(e) => setClientId(e.target.value.replace(/[^0-9]/g, ""))}
-                    placeholder="например 12345"
+                    placeholder={T.cidPh}
                     inputMode="numeric"
                     spellCheck={false}
                     onKeyDown={(e) => {
@@ -720,7 +941,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                     type="password"
                     value={clientSecret}
                     onChange={(e) => setClientSecret(e.target.value)}
-                    placeholder={oauth.hasSecret ? "уже сохранён — оставь пустым" : "40 символов"}
+                    placeholder={oauth.hasSecret ? T.secretSavedPh : T.secretPh}
                     spellCheck={false}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") void saveCreds();
@@ -735,15 +956,11 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                   disabled={busy}
                   onClick={() => void saveCreds()}
                 >
-                  {busy
-                    ? "Сохраняем…"
-                    : oauth.authorizing && !editCreds
-                      ? "Ожидаем вход в браузере…"
-                      : "Сохранить и войти через браузер"}
+                  {busy ? T.saving : oauth.authorizing && !editCreds ? T.waitingLogin : T.saveAndLogin}
                 </button>
                 {oauth.authorizing && (
                   <button type="button" className="imaps__ghost" onClick={() => void login()}>
-                    Открыть ссылку ещё раз
+                    {T.openLinkAgain}
                   </button>
                 )}
                 {hasCreds && editCreds && (
@@ -755,7 +972,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                       setAuthErr(null);
                     }}
                   >
-                    Отмена
+                    {T.cancel}
                   </button>
                 )}
               </div>
@@ -763,19 +980,17 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
           ) : (
             <>
               <div className="imaps__auth-sub">
-                Вход откроется в твоём основном браузере. Если ты уже залогинен на osu.ppy.sh,
-                останется только нажать <b>Authorize</b>; после этого вкладка сама сообщит об
-                успехе.
+                {T.loginSubPre} <b>Authorize</b>{T.loginSubPost}
               </div>
               <div className="imaps__auth-actions">
                 {oauth.authorizing ? (
                   <>
                     <div className="imaps__waiting">
                       <OsuIcon name="spinner" size={18} />
-                      Ожидаем подтверждение в браузере…
+                      {T.waitingBrowser}
                     </div>
                     <button type="button" className="imaps__ghost" onClick={() => void login()}>
-                      Открыть ссылку ещё раз
+                      {T.openLinkAgain}
                     </button>
                   </>
                 ) : (
@@ -785,7 +1000,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                     disabled={busy}
                     onClick={() => void login()}
                   >
-                    Войти через браузер
+                    {T.loginBrowser}
                   </button>
                 )}
                 <button
@@ -796,7 +1011,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                     setEditCreds(true);
                   }}
                 >
-                  Изменить ключи
+                  {T.editKeys}
                 </button>
               </div>
             </>
@@ -817,10 +1032,10 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
         disabled={loadingMore}
         onClick={() => void runSearch(true, cursor)}
       >
-        {loadingMore ? "Загружаем…" : "Показать ещё"}
+        {loadingMore ? T.loadingMore : T.loadMore}
       </button>
     ) : sets.length > 0 && !loading ? (
-      <div className="imaps__end">Это все найденные карты</div>
+      <div className="imaps__end">{T.allMapsShown}</div>
     ) : null;
 
     const mapsBody = (
@@ -832,7 +1047,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
               ref={inputRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Название, артист, маппер…"
+              placeholder={T.mapsSearchPh}
               spellCheck={false}
               autoComplete="off"
             />
@@ -840,7 +1055,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
               <button
                 type="button"
                 className="imaps__clear"
-                aria-label="Очистить"
+                aria-label={T.clear}
                 onClick={() => {
                   setQuery("");
                   inputRef.current?.focus();
@@ -853,16 +1068,16 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
           <Dropdown
             className="idd--status"
             value={filter}
-            options={STATUS_FILTERS}
+            options={statusOptions}
             onChange={setFilter}
-            ariaLabel="Статус карт"
+            ariaLabel={T.statusAria}
           />
           <Dropdown
             className="idd--sort"
             value={sort}
-            options={SORTS}
+            options={sortOptions}
             onChange={setSort}
-            ariaLabel="Сортировка"
+            ariaLabel={T.sortAria}
             align="right"
           />
           <button
@@ -871,11 +1086,11 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
               activeFilters > 0 ? "has-active" : ""
             }`}
             aria-expanded={filtersOpen}
-            title="Жанр, язык, видео и сториборд"
+            title={T.filtersTitle}
             onClick={() => setFiltersOpen((v) => !v)}
           >
             <OsuIcon name="filter" size={14} />
-            <span>Фильтры</span>
+            <span>{T.filters}</span>
             {activeFilters > 0 && <i className="imaps__filtercount">{activeFilters}</i>}
           </button>
         </div>
@@ -885,16 +1100,16 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
             <Dropdown
               className="idd--filter"
               value={genre}
-              options={GENRES}
+              options={genreOptions}
               onChange={setGenre}
-              ariaLabel="Жанр"
+              ariaLabel={T.anyGenre}
             />
             <Dropdown
               className="idd--filter"
               value={language}
-              options={LANGUAGES}
+              options={languageOptions}
               onChange={setLanguage}
-              ariaLabel="Язык"
+              ariaLabel={T.anyLanguage}
               align="right"
             />
             <button
@@ -903,7 +1118,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
               aria-pressed={video}
               onClick={() => setVideo((v) => !v)}
             >
-              Видео
+              {T.video}
             </button>
             <button
               type="button"
@@ -911,7 +1126,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
               aria-pressed={storyboard}
               onClick={() => setStoryboard((v) => !v)}
             >
-              Сториборд
+              {T.storyboard}
             </button>
             {(activeFilters > 0 || extra) && (
               <button
@@ -924,7 +1139,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                   setStoryboard(false);
                 }}
               >
-                Сбросить
+                {T.resetFilters}
               </button>
             )}
           </div>
@@ -934,26 +1149,24 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
           {loading ? (
             <div className="imaps__state">
               <OsuIcon name="spinner" size={26} />
-              <div className="imaps__state-sub">Ищем карты на osu!…</div>
+              <div className="imaps__state-sub">{T.mapsLoading}</div>
             </div>
           ) : error ? (
             <div className="imaps__state">
-              <div className="imaps__state-title">Не удалось загрузить карты</div>
+              <div className="imaps__state-title">{T.mapsFailed}</div>
               <div className="imaps__state-sub">{error}</div>
               <button
                 type="button"
                 className="imaps__primary"
                 onClick={() => void runSearch(false, "")}
               >
-                Повторить
+                {T.retry}
               </button>
             </div>
           ) : sets.length === 0 ? (
             <div className="imaps__state">
-              <div className="imaps__state-title">Ничего не найдено</div>
-              <div className="imaps__state-sub">
-                Попробуй изменить запрос, статус, жанр или сортировку.
-              </div>
+              <div className="imaps__state-title">{T.mapsEmptyTitle}</div>
+              <div className="imaps__state-sub">{T.mapsEmptySub}</div>
             </div>
           ) : (
             <>
@@ -976,7 +1189,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                       className="mset__cover"
                       role="button"
                       tabIndex={0}
-                      title="Открыть страницу карты и лидерборд"
+                      title={T.openMapPage}
                       onClick={() => setMapView({ setId: set.id })}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") setMapView({ setId: set.id });
@@ -992,7 +1205,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                       className="mset__main"
                       role="button"
                       tabIndex={0}
-                      title="Открыть страницу карты и лидерборд"
+                      title={T.openMapPage}
                       onClick={() => setMapView({ setId: set.id })}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") setMapView({ setId: set.id });
@@ -1003,12 +1216,12 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                       </div>
                       <div className="mset__meta">
                         <span className={`mset__status is-${set.status}`}>{statusText}</span>
-                        <span title="Маппер">mapped by {set.creator}</span>
+                        <span>{T.mappedBy} {set.creator}</span>
                         {typeof set.favourite_count === "number" && set.favourite_count > 0 && (
-                          <span title="В избранном">♥ {fmtInt(set.favourite_count)}</span>
+                          <span title={T.inFavourites}>♥ {fmtInt(set.favourite_count)}</span>
                         )}
                         {typeof set.play_count === "number" && set.play_count > 0 && (
-                          <span title="Сыграно раз">▶ {fmtInt(set.play_count)}</span>
+                          <span title={T.playsTitle}>▶ {fmtInt(set.play_count)}</span>
                         )}
                         {typeof set.bpm === "number" && set.bpm > 0 && (
                           <span>{Math.round(set.bpm)} BPM</span>
@@ -1018,7 +1231,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                       <div className="mset__diffs">
                         {diffs.length === 0 && (
                           <span className="mdiff">
-                            <span className="mdiff__name">только другие режимы</span>
+                            <span className="mdiff__name">{T.onlyOtherModes}</span>
                           </span>
                         )}
                         {diffs.map((b) => {
@@ -1041,7 +1254,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                       <button
                         type="button"
                         className="mset__iconbtn"
-                        title="Открыть на osu.ppy.sh"
+                        title={T.openOsu}
                         onClick={() =>
                           void api.openUrl(`https://osu.ppy.sh/beatmapsets/${set.id}`)
                         }
@@ -1055,8 +1268,8 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                         onClick={() => void download(set.id)}
                         title={
                           dl?.phase === "error"
-                            ? dl.error ?? "Ошибка загрузки"
-                            : "Скачать .osz и открыть в osu!"
+                            ? dl.error ?? T.downloadError
+                            : T.downloadHint
                         }
                       >
                         {dl?.phase === "downloading" ? (
@@ -1071,16 +1284,16 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                             </span>
                           </>
                         ) : dl?.phase === "importing" ? (
-                          <span className="mset__dl-label">Импорт…</span>
+                          <span className="mset__dl-label">{T.importing}</span>
                         ) : dl?.phase === "done" ? (
                           <span className="mset__dl-label">
-                            <OsuIcon name="check" size={14} /> В osu!
+                            <OsuIcon name="check" size={14} /> {T.inOsu}
                           </span>
                         ) : dl?.phase === "error" ? (
-                          <span className="mset__dl-label">Повторить</span>
+                          <span className="mset__dl-label">{T.retry}</span>
                         ) : (
                           <span className="mset__dl-label">
-                            <OsuIcon name="download" size={14} /> Скачать
+                            <OsuIcon name="download" size={14} /> {T.download}
                           </span>
                         )}
                       </button>
@@ -1110,7 +1323,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                 if (users.length > 0) openUser(String(users[0].id));
                 else openUser(q);
               }}
-              placeholder="Ник игрока или ID…"
+              placeholder={T.userSearchPh}
               spellCheck={false}
               autoComplete="off"
             />
@@ -1118,7 +1331,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
               <button
                 type="button"
                 className="imaps__clear"
-                aria-label="Очистить"
+                aria-label={T.clear}
                 onClick={() => setUserQuery("")}
               >
                 <OsuIcon name="close" size={12} />
@@ -1129,51 +1342,46 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
             type="button"
             className="imaps__primary imaps__primary--inline"
             disabled={!userQuery.trim()}
-            title="Открыть профиль по введённому нику или ID"
+            title={T.openProfileTitle}
             onClick={() => openUser(userQuery)}
           >
-            Открыть профиль
+            {T.openProfileBtn}
           </button>
         </div>
 
         <div className="imaps__list">
           {!userDebounced ? (
             <div className="imaps__state">
-              <div className="imaps__state-title">Поиск игроков osu!</div>
-              <div className="imaps__state-sub">
-                Введи ник или ID — покажем найденных игроков с PP и рангом. Enter откроет
-                профиль первого результата или точный ник.
-              </div>
+              <div className="imaps__state-title">{T.userSearchTitle}</div>
+              <div className="imaps__state-sub">{T.userSearchSub}</div>
             </div>
           ) : userLoading ? (
             <div className="imaps__state">
               <OsuIcon name="spinner" size={26} />
-              <div className="imaps__state-sub">Ищем игроков…</div>
+              <div className="imaps__state-sub">{T.userSearching}</div>
             </div>
           ) : userError ? (
             <div className="imaps__state">
-              <div className="imaps__state-title">Не удалось найти игроков</div>
+              <div className="imaps__state-title">{T.usersFailed}</div>
               <div className="imaps__state-sub">{userError}</div>
               <button
                 type="button"
                 className="imaps__primary"
                 onClick={() => openUser(userDebounced)}
               >
-                Открыть профиль «{userDebounced}»
+                {T.openProfileOf(userDebounced)}
               </button>
             </div>
           ) : users.length === 0 && userSearched ? (
             <div className="imaps__state">
-              <div className="imaps__state-title">Игроки не найдены</div>
-              <div className="imaps__state-sub">
-                Проверь ник или попробуй открыть профиль напрямую по нику/ID.
-              </div>
+              <div className="imaps__state-title">{T.usersEmptyTitle}</div>
+              <div className="imaps__state-sub">{T.usersEmptySub}</div>
               <button
                 type="button"
                 className="imaps__primary"
                 onClick={() => openUser(userDebounced)}
               >
-                Открыть профиль «{userDebounced}»
+                {T.openProfileOf(userDebounced)}
               </button>
             </div>
           ) : (
@@ -1195,8 +1403,8 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                   <div className="urow__name">
                     <span className="urow__flag">{flag(u.countryCode)}</span>
                     {u.username}
-                    {u.isSupporter && <i className="urow__sup">supporter</i>}
-                    {!u.isActive && <i className="urow__off">не в сети</i>}
+                    {u.isSupporter && <i className="urow__sup">{T.supporterTag}</i>}
+                    {!u.isActive && <i className="urow__off">{T.offlineTag}</i>}
                   </div>
                   <div className="urow__meta">
                     <span>id {u.id}</span>
@@ -1210,7 +1418,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                     {u.pp != null && Number.isFinite(u.pp) ? u.pp.toFixed(0) : "—"}
                     <i>pp</i>
                   </span>
-                  <span className="urow__go">Профиль →</span>
+                  <span className="urow__go">{T.profileGo}</span>
                 </div>
               </button>
             ))
@@ -1222,7 +1430,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
     const rankingBody = (
       <>
         <div className="imaps__subbar">
-          <div className="imaps__subtabs" role="tablist" aria-label="Игроки">
+          <div className="imaps__subtabs" role="tablist" aria-label={T.usersTab}>
             <button
               type="button"
               role="tab"
@@ -1233,7 +1441,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                 setUsersView({ kind: "search" });
               }}
             >
-              Поиск
+              {T.tabSearch}
             </button>
             <button
               type="button"
@@ -1261,18 +1469,18 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
             </button>
           </div>
           {usersPane === "search" ? (
-            <span className="imaps__subbar-label">Ник или ID игрока</span>
+            <span className="imaps__subbar-label">{T.subSearch}</span>
           ) : (
             <>
               <span className="imaps__subbar-label">
-                {usersPane === "performance" ? "Рейтинг по PP" : "Рейтинг по очкам"}
+                {usersPane === "performance" ? T.subPerf : T.subScore}
               </span>
               <Dropdown
                 className="idd--country"
                 value={rankCountry}
-                options={COUNTRIES}
+                options={countryOptions}
                 onChange={setRankCountry}
-                ariaLabel="Страна"
+                ariaLabel={T.countryAria}
                 align="right"
               />
             </>
@@ -1286,24 +1494,24 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
             {rankLoading ? (
               <div className="imaps__state">
                 <OsuIcon name="spinner" size={26} />
-                <div className="imaps__state-sub">Загружаем лидерборд…</div>
+                <div className="imaps__state-sub">{T.rankLoading}</div>
               </div>
             ) : rankError ? (
               <div className="imaps__state">
-                <div className="imaps__state-title">Не удалось загрузить лидерборд</div>
+                <div className="imaps__state-title">{T.rankFailed}</div>
                 <div className="imaps__state-sub">{rankError}</div>
                 <button
                   type="button"
                   className="imaps__primary"
                   onClick={() => setRankReload((n) => n + 1)}
                 >
-                  Повторить
+                  {T.retry}
                 </button>
               </div>
             ) : rankUsers.length === 0 ? (
               <div className="imaps__state">
-                <div className="imaps__state-title">Лидерборд пуст</div>
-                <div className="imaps__state-sub">Попробуй выбрать другую страну или тип рейтинга.</div>
+                <div className="imaps__state-title">{T.rankEmptyTitle}</div>
+                <div className="imaps__state-sub">{T.rankEmptySub}</div>
               </div>
             ) : (
               <>
@@ -1328,21 +1536,21 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                         <div className="urow__name">
                           <span className="urow__flag">{flag(u.countryCode)}</span>
                           {u.username}
-                          {u.isSupporter && <i className="urow__sup">supporter</i>}
-                          {!u.isActive && <i className="urow__off">не в сети</i>}
+                          {u.isSupporter && <i className="urow__sup">{T.supporterTag}</i>}
+                          {!u.isActive && <i className="urow__off">{T.offlineTag}</i>}
                         </div>
                         <div className="urow__meta">
                           {u.countryCode && <span>{u.countryCode}</span>}
                           {u.globalRank != null && <span>#{fmtInt(u.globalRank)} global</span>}
                           {u.countryRank != null && (
                             <span>
-                              #{fmtInt(u.countryRank)} {u.countryCode ?? "страна"}
+                              #{fmtInt(u.countryRank)} {u.countryCode ?? T.countryAria.toLowerCase()}
                             </span>
                           )}
                           {u.accuracy != null && Number.isFinite(u.accuracy) && (
                             <span>{u.accuracy.toFixed(2)}% acc</span>
                           )}
-                          {u.playCount != null && <span>{fmtInt(u.playCount)} игр</span>}
+                          {u.playCount != null && <span>{T.games(fmtInt(u.playCount))}</span>}
                         </div>
                       </div>
                       <div className="urow__side">
@@ -1361,7 +1569,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                             <i>pp</i>
                           </span>
                         )}
-                        <span className="urow__go">Профиль →</span>
+                        <span className="urow__go">{T.profileGo}</span>
                       </div>
                     </button>
                   );
@@ -1373,10 +1581,10 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                     disabled={rankLoadingMore}
                     onClick={() => void runRanking(usersPane, rankCountry, rankNext, true)}
                   >
-                    {rankLoadingMore ? "Загружаем…" : "Показать ещё"}
+                    {rankLoadingMore ? T.loadingMore : T.loadMore}
                   </button>
                 ) : (
-                  <div className="imaps__end">Конец лидерборда</div>
+                  <div className="imaps__end">{T.rankEnd}</div>
                 )}
               </>
             )}
@@ -1390,9 +1598,9 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
         <>
           <div className="imaps__top">
             <button type="button" className="imaps__backbtn" onClick={() => setMapView(null)}>
-              <OsuIcon name="back" size={14} /> Назад
+              <OsuIcon name="back" size={14} /> {T.back}
             </button>
-            <div className="imaps__crumb">Страница карты · описание и лидерборд</div>
+            <div className="imaps__crumb">{T.crumb}</div>
           </div>
           <MapPage
             key={`${mapView.setId}-${mapView.beatmapId ?? 0}`}
@@ -1415,7 +1623,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
       body = (
         <>
           <div className="imaps__top">
-            <div className="imaps__tabs" role="tablist" aria-label="Разделы">
+            <div className="imaps__tabs" role="tablist" aria-label={T.ariaSearch}>
               <button
                 type="button"
                 role="tab"
@@ -1426,7 +1634,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                   setMapView(null);
                 }}
               >
-                Карты
+                {T.mapsTab}
               </button>
               <button
                 type="button"
@@ -1438,7 +1646,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                   setMapView(null);
                 }}
               >
-                Игроки
+                {T.usersTab}
               </button>
               <button
                 type="button"
@@ -1450,13 +1658,13 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                   setMapView(null);
                 }}
               >
-                Мой профиль
+                {T.myProfileTab}
               </button>
             </div>
             <button
               type="button"
               className="imaps__user imaps__user--btn"
-              title="Открыть мой профиль"
+              title={T.myProfileTab}
               onClick={() => {
                 setTab("profile");
                 setMapView(null);
@@ -1464,10 +1672,10 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
             >
               <span className="imaps__user-dot" />
               <span className="imaps__user-name">{oauth.username ?? "osu!"}</span>
-              <span className="imaps__user-open">профиль</span>
+              <span className="imaps__user-open">{T.profileWord}</span>
             </button>
             <button type="button" className="imaps__logout" onClick={() => void logout()}>
-              Выйти
+              {T.logout}
             </button>
           </div>
 
@@ -1527,12 +1735,12 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
     <div
       className="imaps"
       role="dialog"
-      aria-label="Поиск по osu!"
+      aria-label={T.ariaSearch}
       onPointerDown={(e) => e.stopPropagation()}
     >
       {body}
       {!IS_TAURI && (
-        <div className="imaps__preview-note">Превью-режим: поиск работает на мок-данных</div>
+        <div className="imaps__preview-note">{T.previewNote}</div>
       )}
     </div>
   );

@@ -177,16 +177,6 @@ fn truncate(s: &str, max: usize) -> String {
     }
 }
 
-fn cover_url(set_id: i32) -> Option<String> {
-    if set_id > 0 {
-        Some(format!(
-            "https://assets.ppy.sh/beatmaps/{set_id}/covers/cover.jpg"
-        ))
-    } else {
-        None
-    }
-}
-
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -224,7 +214,7 @@ fn build_activity(snap: &Snapshot) -> Option<Built> {
         (
             details,
             state,
-            cover_url(m.set_id),
+            None,
             Some(format!("{:.2}★ · {:.0} BPM", m.stars, m.bpm)),
             None,
         )
@@ -255,7 +245,7 @@ fn build_activity(snap: &Snapshot) -> Option<Built> {
         (
             details,
             state,
-            cover_url(m.set_id),
+            None,
             Some(format!("{:.2}★ · {:.0} BPM", m.stars, m.bpm)),
             ts,
         )
@@ -272,7 +262,7 @@ fn build_activity(snap: &Snapshot) -> Option<Built> {
         (
             details,
             state,
-            cover_url(m.set_id),
+            None,
             Some(format!("{:.2}★ · {:.0} BPM", m.stars, m.bpm)),
             None,
         )
@@ -294,31 +284,14 @@ fn build_activity(snap: &Snapshot) -> Option<Built> {
         large_text.as_deref().unwrap_or(""),
     );
 
-    let mut assets = serde_json::Map::new();
-    if let Some(c) = &cover {
-        // Discord's client resolves `mp:<path>` via `new URL(path, mediaProxy)`.
-        // Passing a protocol-relative path (`mp://host/path`) makes it load the
-        // image directly from the host (works for any https image, no signing).
-        let key = if let Some(rest) = c.strip_prefix("https:") {
-            format!("mp:{rest}")
-        } else if let Some(rest) = c.strip_prefix("http:") {
-            format!("mp:{rest}")
-        } else {
-            format!("mp://{c}")
-        };
-        assets.insert("large_image".into(), serde_json::Value::String(key));
-        if let Some(t) = &large_text {
-            assets.insert("large_text".into(), serde_json::Value::String(t.clone()));
-        }
-    }
+    // The large image is Discord's fallback: the application icon (upload the
+    // generated Aura logo to the Discord app as its App Icon).
+    let _ = (&cover, &large_text);
 
     let mut activity = serde_json::Map::new();
     activity.insert("details".into(), serde_json::Value::String(details));
     activity.insert("state".into(), serde_json::Value::String(state));
     activity.insert("instance".into(), serde_json::Value::Bool(false));
-    if !assets.is_empty() {
-        activity.insert("assets".into(), serde_json::Value::Object(assets));
-    }
     if let Some((start, end)) = timestamps {
         activity.insert(
             "timestamps".into(),

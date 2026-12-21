@@ -1,7 +1,21 @@
 import type { CSSProperties } from "react";
 import { clamp, fmtInt, fmtPp, fmtScore, fmtTime } from "../format";
+import { dict, useLang } from "../i18n";
 import { useApp } from "../store";
 import type { Palette } from "../types";
+
+const RU = {
+  waitingHits: "ожидание хитов",
+  noNotes: "нет нот",
+  noHits: "нет хитов",
+  noMap: "Нет карты",
+};
+const EN: typeof RU = {
+  waitingHits: "waiting for hits",
+  noNotes: "no notes",
+  noHits: "no hits",
+  noMap: "No map",
+};
 
 /** Shared blurred beatmap-art backdrop layered under a palette tint. */
 function useArtStyle(): CSSProperties {
@@ -25,6 +39,7 @@ function useArt(): { style: CSSProperties; has: boolean } {
 }
 
 export function AccuracyWidget() {
+  const T = dict(useLang(), RU, EN);
   const gp = useApp((s) => s.snapshot.gameplay);
   const { style, has } = useArt();
   const hits = gp.hits;
@@ -56,7 +71,7 @@ export function AccuracyWidget() {
         <div className="w-acc-sub">
           {total > 0
             ? `${fmtInt(hits.n300)} · ${fmtInt(hits.n100)} · ${fmtInt(hits.n50)} · ${fmtInt(hits.miss)}`
-            : "ожидание хитов"}
+            : T.waitingHits}
         </div>
       </div>
     </div>
@@ -73,6 +88,7 @@ const GRADE_TONE: Record<string, string> = {
 };
 
 export function GradeWidget() {
+  const T = dict(useLang(), RU, EN);
   const grade = useApp((s) => s.snapshot.gameplay.grade);
   const acc = useApp((s) => s.snapshot.gameplay.accuracy);
   const total = useApp((s) => {
@@ -90,7 +106,7 @@ export function GradeWidget() {
       <div className="w-center">
         <div className={`w-grade-letter ${GRADE_TONE[g] ?? "grade--none"}`}>{g}</div>
         <div className="w-acc-sub">
-          {total > 0 ? `${acc.toFixed(2)}% acc` : "нет нот"}
+          {total > 0 ? `${acc.toFixed(2)}% acc` : T.noNotes}
         </div>
       </div>
       <div className="w-grade-glow" aria-hidden="true" />
@@ -198,6 +214,7 @@ function errorColor(err: number): string {
 }
 
 export function HitErrorWidget() {
+  const T = dict(useLang(), RU, EN);
   const errors = useApp((s) => s.snapshot.gameplay.hitErrors);
   const ur = useApp((s) => s.snapshot.gameplay.ur);
   const { style, has } = useArt();
@@ -248,7 +265,7 @@ export function HitErrorWidget() {
             />
           );
         })}
-        {recent.length === 0 && <div className="w-plot__empty">нет хитов</div>}
+        {recent.length === 0 && <div className="w-plot__empty">{T.noHits}</div>}
         <span className="w-plot__edge w-plot__edge--l">−60</span>
         <span className="w-plot__edge w-plot__edge--r">+60</span>
       </div>
@@ -313,6 +330,7 @@ export function PlayerHpWidget() {
 const HIT_COLORS = ["hit--300", "hit--100", "hit--50", "hit--miss"];
 
 export function MapProgressWidget() {
+  const T = dict(useLang(), RU, EN);
   const map = useApp((s) => s.snapshot.map);
   const gp = useApp((s) => s.snapshot.gameplay);
   const { style, has } = useArt();
@@ -340,7 +358,7 @@ export function MapProgressWidget() {
       <div className="w-progress__top">
         <div className="w-progress__titles">
           <div className="w-progress__title">
-            {map?.title?.trim() || "Нет карты"}
+            {map?.title?.trim() || T.noMap}
           </div>
           <div className="w-progress__artist">
             {map ? `${map.artist} · ${map.creator} // ${map.version}` : "osu!standard"}

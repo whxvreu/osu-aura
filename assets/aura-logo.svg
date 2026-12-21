@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#151222"/>
+      <stop offset="0.55" stop-color="#0b0b12"/>
+      <stop offset="1" stop-color="#07070b"/>
+    </linearGradient>
+    <radialGradient id="glowA" cx="0.18" cy="0.12" r="0.75">
+      <stop offset="0" stop-color="#ff4fa3" stop-opacity="0.55"/>
+      <stop offset="0.45" stop-color="#8e6bff" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#8e6bff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB" cx="0.9" cy="0.95" r="0.7">
+      <stop offset="0" stop-color="#4f7dff" stop-opacity="0.45"/>
+      <stop offset="0.55" stop-color="#8e6bff" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#8e6bff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd1e8"/>
+      <stop offset="0.35" stop-color="#ff6bb5"/>
+      <stop offset="1" stop-color="#8e6bff"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff8ac6"/>
+      <stop offset="0.5" stop-color="#c86bff"/>
+      <stop offset="1" stop-color="#5e8bff"/>
+    </linearGradient>
+    <linearGradient id="pillEdge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.12"/>
+    </linearGradient>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="26"/>
+    </filter>
+    <filter id="barGlow" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur stdDeviation="10" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="pillShadow" x="-30%" y="-60%" width="160%" height="240%">
+      <feDropShadow dx="0" dy="26" stdDeviation="30" flood-color="#000000" flood-opacity="0.65"/>
+    </filter>
+    <clipPath id="clip">
+      <rect x="0" y="0" width="1024" height="1024" rx="232" ry="232"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#clip)">
+    <rect width="1024" height="1024" fill="url(#bg)"/>
+    <rect width="1024" height="1024" fill="url(#glowA)"/>
+    <rect width="1024" height="1024" fill="url(#glowB)"/>
+
+    <!-- aurora ribbons -->
+    <path d="M-40 760 C 220 600, 420 900, 700 690 S 1020 520, 1120 600" fill="none" stroke="#ff5fae" stroke-opacity="0.22" stroke-width="70" stroke-linecap="round" filter="url(#soft)"/>
+    <path d="M-60 300 C 180 380, 360 180, 620 300 S 960 470, 1100 320" fill="none" stroke="#6f7dff" stroke-opacity="0.22" stroke-width="70" stroke-linecap="round" filter="url(#soft)"/>
+
+    <!-- dynamic island pill -->
+    <g filter="url(#pillShadow)">
+      <rect x="150" y="392" width="680" height="240" rx="120" ry="120" fill="#050508"/>
+      <rect x="150" y="392" width="680" height="240" rx="120" ry="120" fill="none" stroke="url(#pillEdge)" stroke-width="4"/>
+      <rect x="166" y="404" width="648" height="60" rx="30" ry="30" fill="#ffffff" fill-opacity="0.035"/>
+    </g>
+
+    <!-- equalizer bars -->
+    <g filter="url(#barGlow)">
+      <rect x="236" y="462" width="34" height="100" rx="17" fill="url(#bar)"/>
+      <rect x="292" y="436" width="34" height="152" rx="17" fill="url(#bar)"/>
+      <rect x="348" y="480" width="34" height="64" rx="17" fill="url(#bar)"/>
+      <rect x="404" y="424" width="34" height="176" rx="17" fill="url(#bar)"/>
+      <rect x="460" y="470" width="34" height="84" rx="17" fill="url(#bar)"/>
+      <rect x="516" y="448" width="34" height="128" rx="17" fill="url(#bar)"/>
+    </g>
+
+    <!-- detached progress ring -->
+    <g filter="url(#barGlow)">
+      <circle cx="786" cy="512" r="74" fill="none" stroke="#ffffff" stroke-opacity="0.12" stroke-width="24"/>
+      <circle cx="786" cy="512" r="74" fill="none" stroke="url(#ring)" stroke-width="24" stroke-linecap="round" stroke-dasharray="372 465" transform="rotate(-90 786 512)"/>
+    </g>
+    <circle cx="786" cy="512" r="22" fill="#0b0b12"/>
+    <circle cx="786" cy="512" r="9" fill="#ffffff" fill-opacity="0.92"/>
+
+    <!-- sparkles -->
+    <circle cx="168" cy="214" r="10" fill="#ffffff" fill-opacity="0.85"/>
+    <circle cx="860" cy="250" r="7" fill="#ffb3dd" fill-opacity="0.9"/>
+    <circle cx="812" cy="812" r="9" fill="#b9a6ff" fill-opacity="0.85"/>
+    <circle cx="236" cy="806" r="6" fill="#ffffff" fill-opacity="0.5"/>
+  </g>
+</svg>
