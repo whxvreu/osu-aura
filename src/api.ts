@@ -7,6 +7,8 @@ import type {
   MapMedia,
   OAuthStatus,
   OsuSearchResult,
+  OsuUserProfileData,
+  OsuUserSearchResult,
   Snapshot,
 } from "./types";
 import * as mock from "./mock";
@@ -133,9 +135,30 @@ export async function osuSearch(
   status: string,
   sort: string,
   cursor: string,
+  genre = "",
+  language = "",
+  extra = "",
 ): Promise<OsuSearchResult> {
   if (!IS_TAURI) return mock.search(query, status);
-  return invoke<OsuSearchResult>("osu_search", { query, status, sort, cursor });
+  return invoke<OsuSearchResult>("osu_search", {
+    query,
+    status,
+    sort,
+    cursor,
+    genre,
+    language,
+    extra,
+  });
+}
+
+export async function osuUserSearch(query: string): Promise<OsuUserSearchResult> {
+  if (!IS_TAURI) return mock.userSearch(query);
+  return invoke<OsuUserSearchResult>("osu_user_search", { query });
+}
+
+export async function osuUserProfile(user: string): Promise<OsuUserProfileData> {
+  if (!IS_TAURI) return mock.userProfile(user);
+  return invoke<OsuUserProfileData>("osu_user_profile", { user });
 }
 
 export async function osuDownload(setId: number): Promise<void> {
@@ -226,6 +249,8 @@ export const api = {
   oauthLogout,
   openUrl,
   osuSearch,
+  osuUserSearch,
+  osuUserProfile,
   osuDownload,
   onOauthChanged,
   onOauthError,

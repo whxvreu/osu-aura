@@ -1,7 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { api, IS_TAURI, mockPointer } from "../api";
 import { clamp, fmtInt, fmtPp, fmtTime } from "../format";
-import { useApp } from "../store";
+import { useApp, useLayout } from "../store";
 import { MapSearch } from "./MapSearch";
 import { Visualizer } from "./Visualizer";
 
@@ -246,32 +253,50 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
       : demo
         ? "Синтетическое демо · реальные карты"
         : "Нет данных карты";
-  const title = browserOpen ? "Поиск карт osu!" : defaultTitle;
+  const title = browserOpen ? "osu! Aura · поиск" : defaultTitle;
   const subtitle = browserOpen
-    ? "Скачивай карты прямо отсюда — osu! импортирует их сам · клик вне панели или Esc закроет"
+    ? "Карты, игроки и профили · скачивание карт сразу в osu! · клик вне панели или Esc закроет"
     : defaultSubtitle;
 
   const modsLabel =
     !browserOpen && map && map.modsStr && map.modsStr !== "NM" ? map.modsStr : null;
 
+  // Panel size comes from the editor ("Панель" sliders), clamped to the screen.
+  const panelW = useLayout((s) => s.panelW);
+  const panelH = useLayout((s) => s.panelH);
+  const vw = typeof window !== "undefined" ? window.innerWidth : 1920;
+  const vh = typeof window !== "undefined" ? window.innerHeight : 1080;
+  const panelWidth = Math.min(panelW, Math.max(560, vw - 32));
+  const panelHeight = Math.min(panelH, Math.max(400, vh - 100));
+  const islandStyle = browserOpen
+    ? ({
+        width: panelWidth,
+        height: panelHeight,
+        "--browser-w": `${panelWidth}px`,
+        "--browser-h": `${panelHeight}px`,
+      } as CSSProperties)
+    : undefined;
+
   return (
-    <div className="island-dock">
+    <>
       {browserOpen && (
         <div className="imaps-scrim" aria-hidden="true" onPointerUp={closeSearch} />
       )}
-      <div
-        ref={islandRef}
-        className={[
-          "island",
-          expanded ? "island--expanded" : "",
-          browserOpen ? "island--browser" : "",
-          hover ? "island--hover" : "",
-          holding ? "island--holding" : "",
-          active ? "island--playing" : "",
-          editMode ? "island--edit" : "",
-        ]
-          .filter(Boolean)
-          .join(" ")}
+      <div className="island-dock">
+        <div
+          ref={islandRef}
+          className={[
+            "island",
+            expanded ? "island--expanded" : "",
+            browserOpen ? "island--browser" : "",
+            hover ? "island--hover" : "",
+            holding ? "island--holding" : "",
+            active ? "island--playing" : "",
+            editMode ? "island--edit" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          style={islandStyle}
         onPointerEnter={() => {
           if (!IS_TAURI) mockPointer.hover(true);
         }}
@@ -478,6 +503,7 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
           <span className="island-side__value">{fmtPp(result.pp)}</span>
         </div>
       )}
-    </div>
+      </div>
+    </>
   );
 }

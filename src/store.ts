@@ -172,6 +172,9 @@ interface LayoutState extends LayoutData {
   snapGrid: boolean;
   glow: boolean;
   holdMs: number;
+  /** Size of the map search panel opened from the island (CSS px). */
+  panelW: number;
+  panelH: number;
 }
 
 export interface ProfileData extends LayoutData {
@@ -216,6 +219,8 @@ function loadStored(w: number, h: number): LayoutState {
     snapGrid: true,
     glow: true,
     holdMs: 700,
+    panelW: 760,
+    panelH: 560,
   };
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -238,6 +243,14 @@ function loadStored(w: number, h: number): LayoutState {
         typeof parsed.holdMs === "number" && Number.isFinite(parsed.holdMs)
           ? clamp(Math.round(parsed.holdMs), 300, 2000)
           : 700,
+      panelW:
+        typeof parsed.panelW === "number" && Number.isFinite(parsed.panelW)
+          ? clamp(Math.round(parsed.panelW / 20) * 20, 560, 1280)
+          : 760,
+      panelH:
+        typeof parsed.panelH === "number" && Number.isFinite(parsed.panelH)
+          ? clamp(Math.round(parsed.panelH / 20) * 20, 400, 960)
+          : 560,
     };
   } catch {
     return fallback;
@@ -309,6 +322,8 @@ function saveBase(s: LayoutState) {
         snapGrid: s.snapGrid,
         glow: s.glow,
         holdMs: s.holdMs,
+        panelW: s.panelW,
+        panelH: s.panelH,
       }),
     );
   } catch {
@@ -339,6 +354,7 @@ interface LayoutStore extends LayoutState, ProfilesState {
   setSnapGrid: (v: boolean) => void;
   setGlow: (v: boolean) => void;
   setHoldMs: (ms: number) => void;
+  setPanelSize: (w: number, h: number) => void;
   bringToFront: (id: WidgetId) => void;
   persist: () => void;
   reset: (w: number, h: number) => void;
@@ -409,6 +425,13 @@ export const useLayout = create<LayoutStore>((set, get) => {
     },
     setHoldMs: (ms) => {
       set({ holdMs: clamp(Math.round(ms), 300, 2000) });
+      saveBase(get());
+    },
+    setPanelSize: (w, h) => {
+      set({
+        panelW: clamp(Math.round(w / 20) * 20, 560, 1280),
+        panelH: clamp(Math.round(h / 20) * 20, 400, 960),
+      });
       saveBase(get());
     },
     bringToFront: (id) =>

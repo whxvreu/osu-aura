@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, IS_TAURI } from "../api";
 import { fmtInt } from "../format";
+import { Dropdown, type DropdownOption } from "./Dropdown";
+import { UserProfile } from "./UserProfile";
 import type {
   DownloadUpdate,
   OAuthStatus,
   OsuBeatmap,
   OsuBeatmapset,
+  OsuUser,
+  OsuUserProfileData,
 } from "../types";
 
-const STATUS_FILTERS: Array<{ value: string; label: string }> = [
+const STATUS_FILTERS: DropdownOption[] = [
   { value: "ranked", label: "Ranked" },
   { value: "qualified", label: "Qualified" },
   { value: "loved", label: "Loved" },
@@ -17,12 +21,45 @@ const STATUS_FILTERS: Array<{ value: string; label: string }> = [
   { value: "", label: "Любой статус" },
 ];
 
-const SORTS: Array<{ value: string; label: string }> = [
+const SORTS: DropdownOption[] = [
   { value: "ranked_descending", label: "Новые" },
   { value: "ranked_ascending", label: "Старые" },
   { value: "favourites_descending", label: "Популярные" },
   { value: "plays_descending", label: "Играемые" },
   { value: "title_ascending", label: "По названию" },
+];
+
+const GENRES: DropdownOption[] = [
+  { value: "0", label: "Любой жанр" },
+  { value: "2", label: "Video Game" },
+  { value: "3", label: "Anime" },
+  { value: "4", label: "Rock" },
+  { value: "5", label: "Pop" },
+  { value: "6", label: "Other" },
+  { value: "7", label: "Novelty" },
+  { value: "8", label: "Hip Hop" },
+  { value: "9", label: "Electronic" },
+  { value: "10", label: "Metal" },
+  { value: "11", label: "Classical" },
+  { value: "12", label: "Folk" },
+  { value: "13", label: "Jazz" },
+];
+
+const LANGUAGES: DropdownOption[] = [
+  { value: "0", label: "Любой язык" },
+  { value: "2", label: "English" },
+  { value: "3", label: "Chinese" },
+  { value: "4", label: "French" },
+  { value: "5", label: "German" },
+  { value: "6", label: "Italian" },
+  { value: "7", label: "Japanese" },
+  { value: "8", label: "Korean" },
+  { value: "9", label: "Spanish" },
+  { value: "10", label: "Swedish" },
+  { value: "11", label: "Russian" },
+  { value: "12", label: "Polish" },
+  { value: "13", label: "Instrumental" },
+  { value: "14", label: "Other" },
 ];
 
 const STATUS_LABEL: Record<string, string> = {
@@ -50,6 +87,9 @@ function humanizeError(raw: string): string {
   if (msg.includes("invalid_grant")) {
     return "Код авторизации устарел — нажми «Открыть ссылку ещё раз» и войди заново.";
   }
+  if (/not found|404/i.test(msg)) {
+    return "Не найдено (404). Проверь ник или ID игрока.";
+  }
   msg = msg.replace(/^Error:\s*/i, "");
   return msg || "Неизвестная ошибка";
 }
@@ -67,7 +107,32 @@ function fmtLength(seconds?: number): string | null {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
-function OsuIcon({ name, size = 16 }: { name: "search" | "close" | "download" | "external" | "check" | "user" | "spinner" | "lock"; size?: number }) {
+function flag(code?: string | null): string {
+  if (!code || code.length !== 2) return "";
+  const up = code.toUpperCase();
+  return String.fromCodePoint(
+    0x1f1e6 + up.charCodeAt(0) - 65,
+    0x1f1e6 + up.charCodeAt(1) - 65,
+  );
+}
+
+function OsuIcon({
+  name,
+  size = 16,
+}: {
+  name:
+    | "search"
+    | "close"
+    | "download"
+    | "external"
+    | "check"
+    | "user"
+    | "spinner"
+    | "lock"
+    | "filter"
+    | "back";
+  size?: number;
+}) {
   const common = {
     width: size,
     height: size,
@@ -125,6 +190,18 @@ function OsuIcon({ name, size = 16 }: { name: "search" | "close" | "download" | 
           <path d="M8 10V7a4 4 0 0 1 8 0v3" />
         </svg>
       );
+    case "filter":
+      return (
+        <svg {...common}>
+          <path d="M3 5h18l-7 8v6l-4 2v-8L3 5z" />
+        </svg>
+      );
+    case "back":
+      return (
+        <svg {...common}>
+          <path d="M15 5l-7 7 7 7" />
+        </svg>
+      );
     case "spinner":
       return (
         <svg {...common} className="imaps__spin">
@@ -133,6 +210,9 @@ function OsuIcon({ name, size = 16 }: { name: "search" | "close" | "download" | 
       );
   }
 }
+
+type Tab = "maps" | "users" | "profile";
+type UsersView = { kind: "search" } | { kind: "profile"; user: string };
 
 export function MapSearch({ onClose }: { onClose: () => void }) {
   const [oauth, setOauth] = useState<OAuthStatus | null>(null);
@@ -143,10 +223,18 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
 
+  const [tab, setTab] = useState<Tab>("maps");
+
+  // ---- beatmap search ----
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
   const [filter, setFilter] = useState("ranked");
   const [sort, setSort] = useState("ranked_descending");
+  const [genre, setGenre] = useState("0");
+  const [language, setLanguage] = useState("0");
+  const [video, setVideo] = useState(false);
+  const [storyboard, setStoryboard] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [sets, setSets] = useState<OsuBeatmapset[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -156,8 +244,35 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
   const seq = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  // ---- user search ----
+  const [userQuery, setUserQuery] = useState("");
+  const [userDebounced, setUserDebounced] = useState("");
+  const [users, setUsers] = useState<OsuUser[]>([]);
+  const [userLoading, setUserLoading] = useState(false);
+  const [userError, setUserError] = useState<string | null>(null);
+  const [userSearched, setUserSearched] = useState(false);
+  const userSeq = useRef(0);
+  const [usersView, setUsersView] = useState<UsersView>({ kind: "search" });
+
+  // ---- profiles ----
+  const [profileData, setProfileData] = useState<OsuUserProfileData | null>(null);
+  const [profileKey, setProfileKey] = useState<string | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileNonce, setProfileNonce] = useState(0);
+  const profileCache = useRef<Record<string, OsuUserProfileData>>({});
+
   const loggedIn = oauth?.loggedIn ?? false;
   const hasCreds = oauth?.hasCredentials ?? false;
+
+  const extra = video && storyboard ? "video.storyboard" : video ? "video" : storyboard ? "storyboard" : "";
+  const activeFilters = (genre !== "0" ? 1 : 0) + (language !== "0" ? 1 : 0) + (video ? 1 : 0) + (storyboard ? 1 : 0);
+
+  const ownKey =
+    (oauth?.username && oauth.username.trim()) ||
+    (oauth?.userId != null ? String(oauth.userId) : "");
+  const activeProfileKey =
+    tab === "profile" ? ownKey || "me" : tab === "users" && usersView.kind === "profile" ? usersView.user : null;
 
   // Initial OAuth status + live events from the backend.
   useEffect(() => {
@@ -200,26 +315,26 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
     };
   }, []);
 
-  // Esc closes the panel.
+  // Esc closes the panel (or only an open dropdown if there is one).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
+      if (e.key !== "Escape") return;
+      if (document.querySelector(".idd.is-open")) return;
+      e.stopPropagation();
+      onClose();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
-  // Focus the search field once the panel is usable.
+  // Focus the search field once the panel becomes usable.
   useEffect(() => {
-    if (!loggedIn) return;
+    if (!loggedIn || tab !== "maps") return;
     const t = window.setTimeout(() => inputRef.current?.focus(), 380);
     return () => window.clearTimeout(t);
-  }, [loggedIn]);
+  }, [loggedIn, tab]);
 
-  // Debounce the query.
+  // Debounce the beatmap query.
   useEffect(() => {
     const t = window.setTimeout(() => setDebounced(query.trim()), 380);
     return () => window.clearTimeout(t);
@@ -236,7 +351,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
         setCursor(null);
       }
       try {
-        const res = await api.osuSearch(debounced, filter, sort, cur);
+        const res = await api.osuSearch(debounced, filter, sort, cur, genre, language, extra);
         if (my !== seq.current) return;
         const list = res.beatmapsets ?? [];
         setSets((prev) => (append ? [...prev, ...list] : list));
@@ -252,15 +367,89 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
         }
       }
     },
-    [debounced, filter, sort],
+    [debounced, filter, sort, genre, language, extra],
   );
 
-  // Run a fresh search whenever the panel is logged in or filters change.
+  // Run a fresh beatmap search whenever the panel is logged in or filters change.
   useEffect(() => {
     if (!loggedIn) return;
     const t = window.setTimeout(() => void runSearch(false, ""), 40);
     return () => window.clearTimeout(t);
   }, [loggedIn, runSearch]);
+
+  // Debounce the user query.
+  useEffect(() => {
+    const t = window.setTimeout(() => setUserDebounced(userQuery.trim()), 350);
+    return () => window.clearTimeout(t);
+  }, [userQuery]);
+
+  // User search (only while the users tab shows the search view).
+  useEffect(() => {
+    if (!loggedIn || tab !== "users" || usersView.kind !== "search") return;
+    if (!userDebounced) {
+      userSeq.current++;
+      setUsers([]);
+      setUserError(null);
+      setUserLoading(false);
+      setUserSearched(false);
+      return;
+    }
+    const my = ++userSeq.current;
+    setUserLoading(true);
+    setUserError(null);
+    const t = window.setTimeout(() => {
+      api
+        .osuUserSearch(userDebounced)
+        .then((res) => {
+          if (my !== userSeq.current) return;
+          setUsers(res.users ?? []);
+          setUserLoading(false);
+          setUserSearched(true);
+        })
+        .catch((e) => {
+          if (my !== userSeq.current) return;
+          setUsers([]);
+          setUserError(humanizeError(String(e)));
+          setUserLoading(false);
+          setUserSearched(true);
+        });
+    }, 20);
+    return () => window.clearTimeout(t);
+  }, [userDebounced, tab, usersView, loggedIn]);
+
+  // Load the active profile (own or another player's), caching per key.
+  useEffect(() => {
+    if (!loggedIn || !activeProfileKey) return;
+    const cached = profileCache.current[activeProfileKey];
+    if (cached) {
+      setProfileKey(activeProfileKey);
+      setProfileData(cached);
+      setProfileLoading(false);
+      setProfileError(null);
+      return;
+    }
+    let alive = true;
+    setProfileKey(activeProfileKey);
+    setProfileData(null);
+    setProfileLoading(true);
+    setProfileError(null);
+    api
+      .osuUserProfile(activeProfileKey)
+      .then((d) => {
+        if (!alive) return;
+        profileCache.current[activeProfileKey] = d;
+        setProfileData(d);
+        setProfileLoading(false);
+      })
+      .catch((e) => {
+        if (!alive) return;
+        setProfileError(humanizeError(String(e)));
+        setProfileLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [activeProfileKey, loggedIn, profileNonce]);
 
   const saveCreds = async () => {
     const cid = clientId.trim();
@@ -307,6 +496,9 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
     setSets([]);
     setCursor(null);
     setError(null);
+    setTab("maps");
+    setUsersView({ kind: "search" });
+    profileCache.current = {};
     seq.current++;
   };
 
@@ -329,6 +521,17 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
         },
       }));
     }
+  };
+
+  const openUser = (user: string) => {
+    const u = user.trim();
+    if (!u) return;
+    setTab("users");
+    setUsersView({ kind: "profile", user: u });
+  };
+
+  const openExternal = (url: string) => {
+    void api.openUrl(url);
   };
 
   const showCredForm = !hasCreds || editCreds || !loggedIn;
@@ -484,8 +687,11 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
       </div>
     );
   } else {
+    // ------------------------------ signed in ------------------------------
+
     const downloadOf = (id: number) => downloads[id];
-    const footer = cursor ? (
+
+    const mapsFooter = cursor ? (
       <button
         type="button"
         className="imaps__more"
@@ -498,7 +704,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
       <div className="imaps__end">Это все найденные карты</div>
     ) : null;
 
-    body = (
+    const mapsBody = (
       <>
         <div className="imaps__bar">
           <div className="imaps__search">
@@ -525,38 +731,85 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
               </button>
             )}
           </div>
-          <select
-            className="imaps__select"
+          <Dropdown
+            className="idd--status"
             value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            aria-label="Статус карт"
-          >
-            {STATUS_FILTERS.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-          <select
-            className="imaps__select"
+            options={STATUS_FILTERS}
+            onChange={setFilter}
+            ariaLabel="Статус карт"
+          />
+          <Dropdown
+            className="idd--sort"
             value={sort}
-            onChange={(e) => setSort(e.target.value)}
-            aria-label="Сортировка"
+            options={SORTS}
+            onChange={setSort}
+            ariaLabel="Сортировка"
+            align="right"
+          />
+          <button
+            type="button"
+            className={`imaps__filterbtn ${filtersOpen ? "is-open" : ""} ${
+              activeFilters > 0 ? "has-active" : ""
+            }`}
+            aria-expanded={filtersOpen}
+            title="Жанр, язык, видео и сториборд"
+            onClick={() => setFiltersOpen((v) => !v)}
           >
-            {SORTS.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-          <div className="imaps__user" title={`Вошёл как ${oauth.username ?? "osu! user"}`}>
-            <span className="imaps__user-dot" />
-            <span className="imaps__user-name">{oauth.username ?? "osu!"}</span>
-            <button type="button" className="imaps__logout" onClick={() => void logout()}>
-              Выйти
-            </button>
-          </div>
+            <OsuIcon name="filter" size={14} />
+            <span>Фильтры</span>
+            {activeFilters > 0 && <i className="imaps__filtercount">{activeFilters}</i>}
+          </button>
         </div>
+
+        {filtersOpen && (
+          <div className="imaps__filters">
+            <Dropdown
+              className="idd--filter"
+              value={genre}
+              options={GENRES}
+              onChange={setGenre}
+              ariaLabel="Жанр"
+            />
+            <Dropdown
+              className="idd--filter"
+              value={language}
+              options={LANGUAGES}
+              onChange={setLanguage}
+              ariaLabel="Язык"
+              align="right"
+            />
+            <button
+              type="button"
+              className={`imaps__chip ${video ? "is-on" : ""}`}
+              aria-pressed={video}
+              onClick={() => setVideo((v) => !v)}
+            >
+              Видео
+            </button>
+            <button
+              type="button"
+              className={`imaps__chip ${storyboard ? "is-on" : ""}`}
+              aria-pressed={storyboard}
+              onClick={() => setStoryboard((v) => !v)}
+            >
+              Сториборд
+            </button>
+            {(activeFilters > 0 || extra) && (
+              <button
+                type="button"
+                className="imaps__resetfilters"
+                onClick={() => {
+                  setGenre("0");
+                  setLanguage("0");
+                  setVideo(false);
+                  setStoryboard(false);
+                }}
+              >
+                Сбросить
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="imaps__list">
           {loading ? (
@@ -580,7 +833,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
             <div className="imaps__state">
               <div className="imaps__state-title">Ничего не найдено</div>
               <div className="imaps__state-sub">
-                Попробуй изменить запрос, статус или сортировку.
+                Попробуй изменить запрос, статус, жанр или сортировку.
               </div>
             </div>
           ) : (
@@ -597,6 +850,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                     ? Math.min(100, Math.round((dl.received / dl.total) * 100))
                     : null;
                 const statusText = STATUS_LABEL[set.status] ?? set.status;
+                const year = set.ranked_date ? new Date(set.ranked_date).getFullYear() : null;
                 return (
                   <div key={set.id} className="mset">
                     <div className="mset__cover">
@@ -612,16 +866,32 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                       </div>
                       <div className="mset__meta">
                         <span className={`mset__status is-${set.status}`}>{statusText}</span>
-                        <span>mapped by {set.creator}</span>
+                        <span title="Маппер">mapped by {set.creator}</span>
                         {typeof set.favourite_count === "number" && set.favourite_count > 0 && (
-                          <span>♥ {fmtInt(set.favourite_count)}</span>
+                          <span title="В избранном">♥ {fmtInt(set.favourite_count)}</span>
                         )}
+                        {typeof set.play_count === "number" && set.play_count > 0 && (
+                          <span title="Сыграно раз">▶ {fmtInt(set.play_count)}</span>
+                        )}
+                        {typeof set.bpm === "number" && set.bpm > 0 && (
+                          <span>{Math.round(set.bpm)} BPM</span>
+                        )}
+                        {year && Number.isFinite(year) && <span>{year}</span>}
                       </div>
                       <div className="mset__diffs">
+                        {diffs.length === 0 && (
+                          <span className="mdiff">
+                            <span className="mdiff__name">только другие режимы</span>
+                          </span>
+                        )}
                         {diffs.map((b) => {
                           const len = fmtLength(b.total_length ?? b.hit_length);
                           return (
-                            <span key={b.id} className="mdiff" title={`AR ${b.ar ?? "?"} · CS ${b.cs ?? "?"}`}>
+                            <span
+                              key={b.id}
+                              className="mdiff"
+                              title={`AR ${b.ar ?? "?"} · CS ${b.cs ?? "?"} · OD ${b.drain ?? "?"}`}
+                            >
                               <b>{b.difficulty_rating.toFixed(2)}★</b>
                               <span className="mdiff__name">{b.version}</span>
                               {len && <i>{len}</i>}
@@ -681,10 +951,221 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                   </div>
                 );
               })}
-              {footer}
+              {mapsFooter}
             </>
           )}
         </div>
+      </>
+    );
+
+    const usersSearchBody = (
+      <>
+        <div className="imaps__bar">
+          <div className="imaps__search">
+            <OsuIcon name="search" size={15} />
+            <input
+              value={userQuery}
+              onChange={(e) => setUserQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                const q = userQuery.trim();
+                if (!q) return;
+                if (users.length > 0) openUser(String(users[0].id));
+                else openUser(q);
+              }}
+              placeholder="Ник игрока или ID…"
+              spellCheck={false}
+              autoComplete="off"
+            />
+            {userQuery && (
+              <button
+                type="button"
+                className="imaps__clear"
+                aria-label="Очистить"
+                onClick={() => setUserQuery("")}
+              >
+                <OsuIcon name="close" size={12} />
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            className="imaps__primary imaps__primary--inline"
+            disabled={!userQuery.trim()}
+            title="Открыть профиль по введённому нику или ID"
+            onClick={() => openUser(userQuery)}
+          >
+            Открыть профиль
+          </button>
+        </div>
+
+        <div className="imaps__list">
+          {!userDebounced ? (
+            <div className="imaps__state">
+              <div className="imaps__state-title">Поиск игроков osu!</div>
+              <div className="imaps__state-sub">
+                Введи ник или ID — покажем найденных игроков с PP и рангом. Enter откроет
+                профиль первого результата или точный ник.
+              </div>
+            </div>
+          ) : userLoading ? (
+            <div className="imaps__state">
+              <OsuIcon name="spinner" size={26} />
+              <div className="imaps__state-sub">Ищем игроков…</div>
+            </div>
+          ) : userError ? (
+            <div className="imaps__state">
+              <div className="imaps__state-title">Не удалось найти игроков</div>
+              <div className="imaps__state-sub">{userError}</div>
+              <button
+                type="button"
+                className="imaps__primary"
+                onClick={() => openUser(userDebounced)}
+              >
+                Открыть профиль «{userDebounced}»
+              </button>
+            </div>
+          ) : users.length === 0 && userSearched ? (
+            <div className="imaps__state">
+              <div className="imaps__state-title">Игроки не найдены</div>
+              <div className="imaps__state-sub">
+                Проверь ник или попробуй открыть профиль напрямую по нику/ID.
+              </div>
+              <button
+                type="button"
+                className="imaps__primary"
+                onClick={() => openUser(userDebounced)}
+              >
+                Открыть профиль «{userDebounced}»
+              </button>
+            </div>
+          ) : (
+            users.map((u) => (
+              <button
+                type="button"
+                key={u.id}
+                className="urow"
+                onClick={() => openUser(String(u.id))}
+              >
+                <div className="urow__avatar">
+                  {u.avatarUrl ? (
+                    <img src={u.avatarUrl} alt="" loading="lazy" draggable={false} />
+                  ) : (
+                    <span>{u.username.slice(0, 1).toUpperCase()}</span>
+                  )}
+                </div>
+                <div className="urow__main">
+                  <div className="urow__name">
+                    <span className="urow__flag">{flag(u.countryCode)}</span>
+                    {u.username}
+                    {u.isSupporter && <i className="urow__sup">supporter</i>}
+                    {!u.isActive && <i className="urow__off">не в сети</i>}
+                  </div>
+                  <div className="urow__meta">
+                    <span>id {u.id}</span>
+                    {u.countryCode && <span>{u.countryCode}</span>}
+                    {u.globalRank != null && <span>#{fmtInt(u.globalRank)} global</span>}
+                    {u.pp != null && Number.isFinite(u.pp) && <span>{u.pp.toFixed(0)} pp</span>}
+                  </div>
+                </div>
+                <div className="urow__side">
+                  <span className="urow__pp">
+                    {u.pp != null && Number.isFinite(u.pp) ? u.pp.toFixed(0) : "—"}
+                    <i>pp</i>
+                  </span>
+                  <span className="urow__go">Профиль →</span>
+                </div>
+              </button>
+            ))
+          )}
+        </div>
+      </>
+    );
+
+    body = (
+      <>
+        <div className="imaps__top">
+          <div className="imaps__tabs" role="tablist" aria-label="Разделы">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "maps"}
+              className={`imaps__tab ${tab === "maps" ? "is-active" : ""}`}
+              onClick={() => setTab("maps")}
+            >
+              Карты
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "users"}
+              className={`imaps__tab ${tab === "users" ? "is-active" : ""}`}
+              onClick={() => setTab("users")}
+            >
+              Игроки
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "profile"}
+              className={`imaps__tab ${tab === "profile" ? "is-active" : ""}`}
+              onClick={() => setTab("profile")}
+            >
+              Мой профиль
+            </button>
+          </div>
+          <button
+            type="button"
+            className="imaps__user imaps__user--btn"
+            title="Открыть мой профиль"
+            onClick={() => setTab("profile")}
+          >
+            <span className="imaps__user-dot" />
+            <span className="imaps__user-name">{oauth.username ?? "osu!"}</span>
+            <span className="imaps__user-open">профиль</span>
+          </button>
+          <button type="button" className="imaps__logout" onClick={() => void logout()}>
+            Выйти
+          </button>
+        </div>
+
+        {tab === "maps" && mapsBody}
+        {tab === "users" &&
+          (usersView.kind === "profile" ? (
+            <UserProfile
+              data={profileKey === usersView.user ? profileData : null}
+              loading={
+                (profileLoading || profileKey !== usersView.user) &&
+                !(profileKey === usersView.user && profileData)
+              }
+              error={profileKey === usersView.user ? profileError : null}
+              onRetry={() => {
+                if (usersView.kind === "profile") {
+                  delete profileCache.current[usersView.user];
+                }
+                setProfileNonce((n) => n + 1);
+              }}
+              onBack={() => setUsersView({ kind: "search" })}
+              onOpenUrl={openExternal}
+            />
+          ) : (
+            usersSearchBody
+          ))}
+        {tab === "profile" && (
+          <UserProfile
+            data={profileKey === (ownKey || "me") ? profileData : null}
+            loading={
+              (profileLoading || profileKey !== (ownKey || "me")) &&
+              !(profileKey === (ownKey || "me") && profileData)
+            }
+            error={profileKey === (ownKey || "me") ? profileError : null}
+            onRetry={() => {
+              delete profileCache.current[ownKey || "me"];
+              setProfileNonce((n) => n + 1);
+            }}
+            onOpenUrl={openExternal}
+          />
+        )}
       </>
     );
   }
@@ -693,7 +1174,7 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
     <div
       className="imaps"
       role="dialog"
-      aria-label="Поиск карт osu!"
+      aria-label="Поиск по osu!"
       onPointerDown={(e) => e.stopPropagation()}
     >
       {body}

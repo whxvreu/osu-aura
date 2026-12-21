@@ -175,6 +175,63 @@ export interface OsuSearchResult {
   cursor_string?: string | null;
 }
 
+export interface OsuGradeCounts {
+  ss?: number;
+  s?: number;
+  a?: number;
+}
+
+export interface OsuUser {
+  id: number;
+  username: string;
+  avatarUrl: string | null;
+  countryCode: string | null;
+  isActive: boolean;
+  isSupporter: boolean;
+  joinDate?: string | null;
+  pp: number | null;
+  globalRank: number | null;
+  countryRank: number | null;
+  accuracy: number | null;
+  playCount: number | null;
+  level: number | null;
+  levelProgress?: number | null;
+  playTime?: number | null;
+  totalHits?: number | null;
+  maximumCombo?: number | null;
+  rankedScore?: number | null;
+  totalScore?: number | null;
+  replaysWatched?: number | null;
+  gradeCounts?: OsuGradeCounts | null;
+}
+
+export interface OsuUserSearchResult {
+  users: OsuUser[];
+}
+
+export interface OsuUserScore {
+  rank: string | null;
+  pp: number | null;
+  accuracy: number | null;
+  score: number | null;
+  combo: number | null;
+  mods: string;
+  createdAt: string | null;
+  weightPct: number | null;
+  beatmapsetId: number | null;
+  artist: string | null;
+  title: string | null;
+  cover: string | null;
+  version: string | null;
+  difficultyRating: number | null;
+  beatmapId: number | null;
+}
+
+export interface OsuUserProfileData {
+  profile: OsuUser;
+  topScores: OsuUserScore[];
+}
+
 export const DEFAULT_PALETTE: Palette = {
   accent: "#0A84FF",
   accent2: "#5E5CE6",

@@ -703,6 +703,60 @@ fn parse_api_response(status: u16, body: &str) -> Result<serde_json::Value, Stri
     Ok(v)
 }
 
+/// Authenticated GET against the osu! API: direct HTTP first, then the hidden
+/// Chromium bridge when Cloudflare blocks plain clients; refreshes the token once.
+fn api_get(app: &AppHandle, state: &AppState, url: &str, force_refresh: bool) -> Result<serde_json::Value, String> {
+    let token = ensure_token(app, state, force_refresh)?;
+    let headers = vec![
+        ("Authorization".to_string(), format!("Bearer {token}")),
+        ("Accept".to_string(), "application/json".to_string()),
+    ];
+    if !USE_BRIDGE.load(Ordering::Relaxed) {
+        match agent()
+            .get(url)
+            .set("Authorization", &format!("Bearer {token}"))
+            .set("Accept", "application/json")
+            .call()
+        {
+            Ok(r) => {
+                let (st, _, body) = read_body(r)?;
+                match parse_api_response(st, &body) {
+                    Err(e) if e == "CLOUDFLARE" => {
+                        USE_BRIDGE.store(true, Ordering::Relaxed);
+                    }
+                    other => return other,
+                }
+            }
+            Err(ureq::Error::Status(code, r)) => {
+                let (_, _, body) = read_body(r).unwrap_or((code, String::new(), String::new()));
+                match parse_api_response(code, &body) {
+                    Err(e) if e == "CLOUDFLARE" => {
+                        USE_BRIDGE.store(true, Ordering::Relaxed);
+                    }
+                    other => return other,
+                }
+            }
+            Err(e) => return Err(format!("Сеть: {e}")),
+        }
+    }
+    let (st, text) = bridge::request(app, url, "GET", headers, None)?;
+    if is_cloudflare_page(&text) {
+        return Err(
+            "osu! API: Cloudflare не пропустил запрос даже через браузерный движок. Попробуй позже или смени сеть/VPN."
+                .into(),
+        );
+    }
+    parse_api_response(st, &text)
+}
+
+fn api_get_authed(app: &AppHandle, url: &str) -> Result<serde_json::Value, String> {
+    let state = app.state::<AppState>();
+    match api_get(app, &state, url, false) {
+        Err(e) if e == "UNAUTHORIZED" => api_get(app, &state, url, true),
+        other => other,
+    }
+}
+
 fn search_request(
     app: &AppHandle,
     state: &AppState,
@@ -710,9 +764,11 @@ fn search_request(
     status: &str,
     sort: &str,
     cursor: &str,
+    genre: &str,
+    language: &str,
+    extra: &str,
     force_refresh: bool,
 ) -> Result<serde_json::Value, String> {
-    let token = ensure_token(app, state, force_refresh)?;
     let mut url = format!("{API_BASE}/beatmapsets/search?m=0&nsfw=false");
     if !query.trim().is_empty() {
         url.push_str("&q=");
@@ -730,47 +786,19 @@ fn search_request(
         url.push_str("&cursor_string=");
         url.push_str(&url_encode(cursor));
     }
-    let headers = vec![
-        ("Authorization".to_string(), format!("Bearer {token}")),
-        ("Accept".to_string(), "application/json".to_string()),
-    ];
-    if !USE_BRIDGE.load(Ordering::Relaxed) {
-        match agent()
-            .get(&url)
-            .set("Authorization", &format!("Bearer {token}"))
-            .set("Accept", "application/json")
-            .call()
-        {
-            Ok(r) => {
-                let (st, _, body) = read_body(r)?;
-                match parse_api_response(st, &body) {
-                    Err(e) if e == "CLOUDFLARE" => {
-                        USE_BRIDGE.store(true, Ordering::Relaxed);
-                    }
-                    other => return other,
-                }
-            }
-            Err(ureq::Error::Status(code, r)) => {
-                let (_, _, body) =
-                    read_body(r).unwrap_or((code, String::new(), String::new()));
-                match parse_api_response(code, &body) {
-                    Err(e) if e == "CLOUDFLARE" => {
-                        USE_BRIDGE.store(true, Ordering::Relaxed);
-                    }
-                    other => return other,
-                }
-            }
-            Err(e) => return Err(format!("Сеть: {e}")),
-        }
+    if !genre.is_empty() && genre != "0" {
+        url.push_str("&genre=");
+        url.push_str(&url_encode(genre));
     }
-    let (st, text) = bridge::request(app, &url, "GET", headers, None)?;
-    if is_cloudflare_page(&text) {
-        return Err(
-            "osu! API: Cloudflare не пропустил запрос даже через браузерный движок. Попробуй позже или смени сеть/VPN."
-                .into(),
-        );
+    if !language.is_empty() && language != "0" {
+        url.push_str("&language=");
+        url.push_str(&url_encode(language));
     }
-    parse_api_response(st, &text)
+    if !extra.is_empty() {
+        url.push_str("&e=");
+        url.push_str(&url_encode(extra));
+    }
+    api_get(app, state, &url, force_refresh)
 }
 
 #[tauri::command]
@@ -780,18 +808,175 @@ pub async fn osu_search(
     status: String,
     sort: String,
     cursor: String,
+    genre: String,
+    language: String,
+    extra: String,
 ) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        match search_request(&app, &state, &query, &status, &sort, &cursor, false) {
+        let args = (&query, &status, &sort, &cursor, &genre, &language, &extra);
+        match search_request(&app, &state, args.0, args.1, args.2, args.3, args.4, args.5, args.6, false) {
             Err(e) if e == "UNAUTHORIZED" => {
-                search_request(&app, &state, &query, &status, &sort, &cursor, true)
+                search_request(&app, &state, args.0, args.1, args.2, args.3, args.4, args.5, args.6, true)
             }
             other => other,
         }
     })
     .await
     .map_err(|e| format!("search task: {e}"))?
+}
+
+fn norm_user(u: &serde_json::Value) -> serde_json::Value {
+    let stats = u.get("statistics");
+    let sv = |key: &str| stats.and_then(|s| s.get(key)).cloned().unwrap_or(serde_json::Value::Null);
+    serde_json::json!({
+        "id": u.get("id").cloned().unwrap_or(serde_json::Value::Null),
+        "username": u.get("username").cloned().unwrap_or(serde_json::Value::Null),
+        "avatarUrl": u.get("avatar_url").cloned().unwrap_or(serde_json::Value::Null),
+        "countryCode": u.get("country_code").cloned().unwrap_or(serde_json::Value::Null),
+        "isActive": u.get("is_active").and_then(|v| v.as_bool()).unwrap_or(true),
+        "isSupporter": u.get("is_supporter").and_then(|v| v.as_bool()).unwrap_or(false),
+        "joinDate": u.get("join_date").cloned().unwrap_or(serde_json::Value::Null),
+        "pp": sv("pp"),
+        "globalRank": sv("global_rank"),
+        "countryRank": sv("country_rank"),
+        "accuracy": sv("hit_accuracy"),
+        "playCount": sv("play_count"),
+        "level": stats.and_then(|s| s.get("level")).and_then(|l| l.get("current")).cloned().unwrap_or(serde_json::Value::Null),
+        "levelProgress": stats.and_then(|s| s.get("level")).and_then(|l| l.get("progress")).cloned().unwrap_or(serde_json::Value::Null),
+        "playTime": sv("play_time"),
+        "totalHits": sv("total_hits"),
+        "maximumCombo": sv("maximum_combo"),
+        "rankedScore": sv("ranked_score"),
+        "totalScore": sv("total_score"),
+        "replaysWatched": sv("replays_watched_by_others"),
+        "gradeCounts": sv("grade_counts"),
+    })
+}
+
+fn extract_users(v: &serde_json::Value) -> Vec<serde_json::Value> {
+    fn pick(x: &serde_json::Value) -> Vec<serde_json::Value> {
+        if let Some(arr) = x.as_array() {
+            return arr.clone();
+        }
+        if let Some(arr) = x.get("data").and_then(|d| d.as_array()) {
+            return arr.clone();
+        }
+        if let Some(arr) = x.get("users").and_then(|d| d.get("data")).and_then(|d| d.as_array()) {
+            return arr.clone();
+        }
+        Vec::new()
+    }
+    let mut list = Vec::new();
+    if let Some(u) = v.get("user") {
+        list = pick(u);
+    }
+    if list.is_empty() {
+        if let Some(u) = v.get("users") {
+            list = pick(u);
+        }
+    }
+    if list.is_empty() {
+        list = pick(v);
+    }
+    if list.is_empty() {
+        if let Some(d) = v.get("data") {
+            list = pick(d);
+        }
+    }
+    list.into_iter()
+        .filter(|u| u.get("username").is_some())
+        .collect()
+}
+
+#[tauri::command]
+pub async fn osu_user_search(app: AppHandle, query: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let q = query.trim().to_string();
+        if q.is_empty() {
+            return Ok(serde_json::json!({ "users": [] }));
+        }
+        let url = format!("{API_BASE}/search?mode=user&query={}&page=1", url_encode(&q));
+        let mut first_err: Option<String> = None;
+        match api_get_authed(&app, &url) {
+            Ok(v) => {
+                let list = extract_users(&v);
+                if !list.is_empty() {
+                    let users: Vec<serde_json::Value> = list.iter().map(norm_user).collect();
+                    return Ok(serde_json::json!({ "users": users }));
+                }
+            }
+            Err(e) => first_err = Some(e),
+        }
+        // Fallback: the query itself may be an exact username or user id.
+        let url = format!("{API_BASE}/users/{}/osu", url_encode(&q));
+        match api_get_authed(&app, &url) {
+            Ok(u) if u.get("username").is_some() => {
+                Ok(serde_json::json!({ "users": [norm_user(&u)] }))
+            }
+            Ok(_) => Ok(serde_json::json!({ "users": [] })),
+            Err(e) => Err(first_err.unwrap_or(e)),
+        }
+    })
+    .await
+    .map_err(|e| format!("user search task: {e}"))?
+}
+
+#[tauri::command]
+pub async fn osu_user_profile(app: AppHandle, user: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let u = user.trim().to_string();
+        if u.is_empty() {
+            return Err("Не указан игрок".into());
+        }
+        let enc = url_encode(&u);
+        let profile_raw = api_get_authed(&app, &format!("{API_BASE}/users/{enc}/osu"))?;
+        let profile = norm_user(&profile_raw);
+        let scores_url = format!("{API_BASE}/users/{enc}/scores/best?mode=osu&limit=5&offset=0");
+        let scores_raw = api_get_authed(&app, &scores_url).unwrap_or(serde_json::Value::Array(vec![]));
+        let mut scores = Vec::new();
+        if let Some(arr) = scores_raw.as_array() {
+            for s in arr.iter().take(5) {
+                let mods: Vec<String> = s
+                    .get("mods")
+                    .and_then(|m| m.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|m| {
+                                m.as_str().map(|x| x.to_string()).or_else(|| {
+                                    m.get("acronym")
+                                        .and_then(|x| x.as_str())
+                                        .map(|x| x.to_string())
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let bs = s.get("beatmapset");
+                let bm = s.get("beatmap");
+                scores.push(serde_json::json!({
+                    "rank": s.get("rank").cloned().unwrap_or(serde_json::Value::Null),
+                    "pp": s.get("pp").cloned().unwrap_or(serde_json::Value::Null),
+                    "accuracy": s.get("accuracy").cloned().unwrap_or(serde_json::Value::Null),
+                    "score": s.get("score").cloned().unwrap_or(serde_json::Value::Null),
+                    "combo": s.get("max_combo").cloned().unwrap_or(serde_json::Value::Null),
+                    "mods": mods.join(""),
+                    "createdAt": s.get("created_at").cloned().unwrap_or(serde_json::Value::Null),
+                    "weightPct": s.get("weight").and_then(|w| w.get("percentage")).cloned().unwrap_or(serde_json::Value::Null),
+                    "beatmapsetId": bs.and_then(|b| b.get("id")).cloned().unwrap_or(serde_json::Value::Null),
+                    "artist": bs.and_then(|b| b.get("artist")).cloned().unwrap_or(serde_json::Value::Null),
+                    "title": bs.and_then(|b| b.get("title")).cloned().unwrap_or(serde_json::Value::Null),
+                    "cover": bs.and_then(|b| b.get("covers")).and_then(|c| c.get("list")).cloned().unwrap_or(serde_json::Value::Null),
+                    "version": bm.and_then(|b| b.get("version")).cloned().unwrap_or(serde_json::Value::Null),
+                    "difficultyRating": bm.and_then(|b| b.get("difficulty_rating")).cloned().unwrap_or(serde_json::Value::Null),
+                    "beatmapId": bm.and_then(|b| b.get("id")).cloned().unwrap_or(serde_json::Value::Null),
+                }));
+            }
+        }
+        Ok(serde_json::json!({ "profile": profile, "topScores": scores }))
+    })
+    .await
+    .map_err(|e| format!("profile task: {e}"))?
 }
 
 fn emit_download(app: &AppHandle, update: DownloadUpdate) {

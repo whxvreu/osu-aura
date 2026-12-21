@@ -8,6 +8,9 @@ import {
   type MapMedia,
   type OsuBeatmapset,
   type OsuSearchResult,
+  type OsuUser,
+  type OsuUserProfileData,
+  type OsuUserSearchResult,
   type Palette,
   type Snapshot,
 } from "./types";
@@ -449,6 +452,116 @@ export function search(query: string, status: string): OsuSearchResult {
   );
   if (!sets.length) return { beatmapsets: [] };
   return { beatmapsets: sets };
+}
+
+const mockUsers: OsuUser[] = [
+  {
+    id: 2,
+    username: "peppy",
+    avatarUrl: null,
+    countryCode: "AU",
+    isActive: true,
+    isSupporter: true,
+    joinDate: "2007-08-25T00:00:00+00:00",
+    pp: 5312.4,
+    globalRank: 12841,
+    countryRank: 312,
+    accuracy: 96.42,
+    playCount: 43210,
+    level: 87,
+    levelProgress: 42,
+    playTime: 3456789,
+    totalHits: 1234567,
+    maximumCombo: 2145,
+    rankedScore: 12345678901,
+    totalScore: 23456789012,
+    replaysWatched: 1200,
+    gradeCounts: { ss: 120, s: 340, a: 410 },
+  },
+  {
+    id: 4787150,
+    username: "vibecoddd",
+    avatarUrl: null,
+    countryCode: "RU",
+    isActive: true,
+    isSupporter: true,
+    joinDate: "2019-03-14T00:00:00+00:00",
+    pp: 3420.5,
+    globalRank: 48210,
+    countryRank: 1290,
+    accuracy: 94.18,
+    playCount: 15876,
+    level: 72,
+    levelProgress: 18,
+    playTime: 1234567,
+    totalHits: 654321,
+    maximumCombo: 1420,
+    rankedScore: 5234567890,
+    totalScore: 9234567890,
+    replaysWatched: 320,
+    gradeCounts: { ss: 34, s: 96, a: 187 },
+  },
+  {
+    id: 124493,
+    username: "Cookiezi",
+    avatarUrl: null,
+    countryCode: "KR",
+    isActive: true,
+    isSupporter: true,
+    joinDate: "2009-11-02T00:00:00+00:00",
+    pp: 12420.7,
+    globalRank: 2,
+    countryRank: 1,
+    accuracy: 98.12,
+    playCount: 98210,
+    level: 100,
+    levelProgress: 71,
+    playTime: 9876543,
+    totalHits: 3876543,
+    maximumCombo: 4210,
+    rankedScore: 32345678901,
+    totalScore: 52345678901,
+    replaysWatched: 9800,
+    gradeCounts: { ss: 1200, s: 2100, a: 900 },
+  },
+];
+
+export function userSearch(query: string): OsuUserSearchResult {
+  const q = query.trim().toLowerCase();
+  if (!q) return { users: [] };
+  const users = mockUsers.filter(
+    (u) => u.username.toLowerCase().includes(q) || String(u.id) === q,
+  );
+  return { users };
+}
+
+export function userProfile(user: string): OsuUserProfileData {
+  const q = user.trim().toLowerCase();
+  const found =
+    mockUsers.find((u) => u.username.toLowerCase() === q || String(u.id) === q) ??
+    mockUsers.find((u) => u.username.toLowerCase().includes(q)) ??
+    { ...mockUsers[0], username: user.trim() || mockUsers[0].username };
+  const topScores = mockSets.slice(0, 3).map((s, i) => {
+    const b = (s.beatmaps ?? []).find((x) => x.mode === "osu") ?? s.beatmaps?.[0];
+    return {
+      rank: ["S", "A", "S"][i % 3],
+      pp: [412.6, 287.1, 214.8][i % 3],
+      accuracy: 0.9782 - i * 0.009,
+      score: 12345678 - i * 2345678,
+      combo: 1200 - i * 210,
+      mods: ["HDHR", "DT", ""][i % 3],
+      createdAt: s.ranked_date ?? null,
+      weightPct: [100, 95, 90][i % 3],
+      beatmapsetId: s.id,
+      artist: s.artist,
+      title: s.title,
+      cover: null,
+      version: b?.version ?? "Insane",
+      difficultyRating: b?.difficulty_rating ?? 5.5,
+      beatmapId: b?.id ?? 0,
+    };
+  });
+  return { profile: found, topScores };
 }
 
 // Called from DynamicIsland pointer handlers in browser preview mode.

@@ -454,6 +454,9 @@ function EditBar({
   const setGlow = useLayout((s) => s.setGlow);
   const holdMs = useLayout((s) => s.holdMs);
   const setHoldMs = useLayout((s) => s.setHoldMs);
+  const panelW = useLayout((s) => s.panelW);
+  const panelH = useLayout((s) => s.panelH);
+  const setPanelSize = useLayout((s) => s.setPanelSize);
   const visible = useLayout((s) => s.visible);
   const setVisible = useLayout((s) => s.setVisible);
   const profiles = useLayout((s) => s.profiles);
@@ -549,6 +552,33 @@ function EditBar({
             aria-label="Время удержания для раскрытия острова"
           />
           <span className="ebar__slider-val">{(holdMs / 1000).toFixed(1)} с</span>
+        </label>
+        <label
+          className="ebar__slider ebar__slider--panel"
+          title="Размер панели поиска карт (ширина × высота)"
+        >
+          <span className="ebar__slider-label">Панель</span>
+          <input
+            type="range"
+            min={560}
+            max={1280}
+            step={20}
+            value={panelW}
+            onChange={(e) => setPanelSize(Number(e.target.value), panelH)}
+            aria-label="Ширина панели поиска"
+          />
+          <input
+            type="range"
+            min={400}
+            max={960}
+            step={20}
+            value={panelH}
+            onChange={(e) => setPanelSize(panelW, Number(e.target.value))}
+            aria-label="Высота панели поиска"
+          />
+          <span className="ebar__slider-val ebar__slider-val--size">
+            {panelW}×{panelH}
+          </span>
         </label>
         <button
           type="button"

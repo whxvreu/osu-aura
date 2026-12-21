@@ -127,6 +127,8 @@ pub fn run() {
             osu_api::oauth_logout,
             osu_api::open_url,
             osu_api::osu_search,
+            osu_api::osu_user_search,
+            osu_api::osu_user_profile,
             osu_api::osu_download,
             hub::set_uid,
             hub::set_name,
