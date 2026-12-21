@@ -17,7 +17,7 @@ const RU = {
   loginText:
     "Чат открывается с сайта osu!. Один раз войди в свой аккаунт в отдельном окне — сессия сохранится в Aura, и твои сообщения из чата сайта появятся прямо в острове.",
   loginBtn: "Войти в osu!",
-  loginNote: "Окно входа откроется поверх игры и закроется само после входа.",
+  loginNote: "Окно входа открывается автоматически поверх игры и закрывается само после входа.",
   errPrefix: "Не удалось загрузить чат",
   errNet: "Не удалось связаться с osu! Проверь интернет и попробуй ещё раз.",
   msgErr: "Не удалось загрузить сообщения",
@@ -37,7 +37,7 @@ const EN = {
   loginText:
     "The chat comes from the osu! website. Sign in to your account once in the window that opens — the session stays in Aura and your site chat messages appear right in the island.",
   loginBtn: "Sign in to osu!",
-  loginNote: "The sign-in window opens above the game and closes itself once you are signed in.",
+  loginNote: "The sign-in window opens automatically above the game and closes itself once you are signed in.",
   errPrefix: "Could not load chat",
   errNet: "Could not reach osu!. Check your connection and try again.",
   msgErr: "Could not load messages",
@@ -182,7 +182,7 @@ export function OsuChat({ myId }: { myId: number | null }) {
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages, active]);
 
-  const openLogin = async () => {
+  const openLogin = useCallback(async () => {
     loginWinRef.current = true;
     try {
       await api.chatLoginOpen();
@@ -191,7 +191,17 @@ export function OsuChat({ myId }: { myId: number | null }) {
       setLoginNeeded(false);
       setError(rawErr(e));
     }
-  };
+  }, []);
+
+  // First time the chat is opened without an osu! website session, pop the
+  // sign-in window automatically; it closes itself once the login succeeds.
+  const autoOpenedRef = useRef(false);
+  useEffect(() => {
+    if (loginNeeded && !autoOpenedRef.current) {
+      autoOpenedRef.current = true;
+      void openLogin();
+    }
+  }, [loginNeeded, openLogin]);
 
   const activeChannel = channels.find((c) => c.channelId === active) ?? null;
 
