@@ -222,7 +222,7 @@ fn build_activity(snap: &Snapshot) -> Option<Built> {
             details,
             state,
             Some(activity_image()),
-            Some(format!("{:.2}★ · {:.0} BPM", m.stars, m.bpm)),
+            Some("osu! Aura".to_string()),
             None,
         )
     } else if let (Some(m), true) = (map, snap.gameplay.active) {
@@ -253,7 +253,7 @@ fn build_activity(snap: &Snapshot) -> Option<Built> {
             details,
             state,
             Some(activity_image()),
-            Some(format!("{:.2}★ · {:.0} BPM", m.stars, m.bpm)),
+            Some("osu! Aura".to_string()),
             ts,
         )
     } else if let Some(m) = map {
@@ -270,7 +270,7 @@ fn build_activity(snap: &Snapshot) -> Option<Built> {
             details,
             state,
             Some(activity_image()),
-            Some(format!("{:.2}★ · {:.0} BPM", m.stars, m.bpm)),
+            Some("osu! Aura".to_string()),
             None,
         )
     } else {
@@ -283,12 +283,30 @@ fn build_activity(snap: &Snapshot) -> Option<Built> {
         )
     };
 
+    // Mini icon: cover art of the current beatmap (shown in the member list
+    // and as the small badge on top of the large activity image).
+    let small: Option<(String, String)> = map.and_then(|m| {
+        if m.set_id > 0 {
+            Some((
+                format!(
+                    "https://assets.ppy.sh/beatmaps/{}/covers/cover.jpg",
+                    m.set_id
+                ),
+                truncate(&format!("{} — {} [{}]", m.artist, m.title, m.version), 128),
+            ))
+        } else {
+            None
+        }
+    });
+
     let key = format!(
-        "{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}",
+        "{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}",
         details,
         state,
         cover.as_deref().unwrap_or(""),
         large_text.as_deref().unwrap_or(""),
+        small.as_ref().map(|(i, _)| i.as_str()).unwrap_or(""),
+        small.as_ref().map(|(_, t)| t.as_str()).unwrap_or(""),
     );
 
     // Discord's RPC handler resolves `http(s)://` image URLs itself through the
@@ -303,6 +321,10 @@ fn build_activity(snap: &Snapshot) -> Option<Built> {
         assets.insert("large_image".into(), serde_json::Value::String(c));
         if let Some(t) = large_text {
             assets.insert("large_text".into(), serde_json::Value::String(t));
+        }
+        if let Some((image, text)) = small {
+            assets.insert("small_image".into(), serde_json::Value::String(image));
+            assets.insert("small_text".into(), serde_json::Value::String(text));
         }
         activity.insert("assets".into(), serde_json::Value::Object(assets));
     }

@@ -92,7 +92,7 @@
 
 ### Discord Rich Presence
 - Aura выводит собственную активность в Discord: что играет в osu! (`Артист — Название [сложность]`, `97.42% · 523x · 214pp`), полосу прогресса карты, а также состояние song select, экрана результата и главного меню.
-- **Большая картинка активности — логотип Aura** — подставляется автоматически, ничего загружать в Discord не нужно.
+- **Большая картинка активности — логотип Aura, а мини-иконка (small image) — обложка текущей карты**: обе подставляются автоматически, ничего загружать в Discord не нужно.
 - **«Убрать активность osu!»** — Aura записывает `DiscordRichPresence = 0` в конфиг osu! (когда игра закрыта, применяется после выхода osu!), чтобы в Discord осталась только её активность; при выключении возвращает прежнее значение.
 - По умолчанию используется Application ID `1584567020026859583`, свой можно указать в настройках.
 
@@ -163,7 +163,7 @@ npm run tauri build
 
 ## English (short)
 
-**osu! Aura** is a Dynamic Island–style overlay for osu!standard (osu! stable) for Windows: live PP / accuracy / combo widgets, real audio visualizer, built-in beatmap search with one-click `.osz` download & auto-import, player search, profiles, leaderboards, in-island beatmap page, Discord Rich Presence (the Aura logo is used as the activity image automatically), layout profiles, Alt/Shift snapping, RU/EN interface and auto-update from this repository's releases.
+**osu! Aura** is a Dynamic Island–style overlay for osu!standard (osu! stable) for Windows: live PP / accuracy / combo widgets, real audio visualizer, built-in beatmap search with one-click `.osz` download & auto-import, player search, profiles, leaderboards, in-island beatmap page, Discord Rich Presence (the Aura logo is the activity image and the current beatmap cover is the mini-icon), layout profiles, Alt/Shift snapping, RU/EN interface and auto-update from this repository's releases.
 
 Download `osu-aura-setup.exe` from [Releases](../../releases/latest), run osu! and Aura, then enter your osu! OAuth application keys (Redirect URI `http://127.0.0.1:17372/callback`) when the search panel asks for them. Keys are stored locally in `%APPDATA%\dev.vibecoddd.aura\oauth.json`.
 
