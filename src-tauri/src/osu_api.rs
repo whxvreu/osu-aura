@@ -16,8 +16,22 @@ const OAUTH_SCOPE: &str = "public identify";
 const USER_AGENT: &str = "osu-aura/0.1 (+https://github.com/whxvreu/osu-aura)";
 
 static AUTH_RUNNING: AtomicBool = AtomicBool::new(false);
-static AUTH_CANCEL: AtomicBool = AtomicBool::new(false);
+/// Generation of the active callback listener; every new login or credential
+/// change bumps it, which makes any older listener thread exit and free the port.
+static AUTH_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 static AUTH_URL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn invalidate_auth_attempt() {
+    AUTH_GEN.fetch_add(1, Ordering::SeqCst);
+    AUTH_RUNNING.store(false, Ordering::SeqCst);
+    if let Ok(mut guard) = AUTH_URL.lock() {
+        *guard = None;
+    }
+}
+
+fn auth_gen_is(gen: u64) -> bool {
+    AUTH_GEN.load(Ordering::SeqCst) == gen
+}
 /// Set once Cloudflare blocks a direct HTTP call; all further API calls then go
 /// through a hidden WebView2 window (real Chromium) instead.
 static USE_BRIDGE: AtomicBool = AtomicBool::new(false);
@@ -199,17 +213,32 @@ fn read_body(resp: ureq::Response) -> Result<(u16, String, String), String> {
     Ok((status, ctype, s))
 }
 
+fn oauth_error_message(v: &serde_json::Value) -> String {
+    let code = v.get("error").and_then(|x| x.as_str()).unwrap_or("");
+    let desc = v
+        .get("error_description")
+        .or_else(|| v.get("hint"))
+        .or_else(|| v.get("message"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("");
+    match code {
+        "invalid_client" => {
+            "osu! не принял ключи (invalid_client). Проверь в приложении OAuth: Callback URL = http://127.0.0.1:17372/callback, а также Client ID и Client Secret.".to_string()
+        }
+        "invalid_grant" => {
+            "код авторизации устарел или уже использован — нажми «Открыть ссылку ещё раз» и войди заново".to_string()
+        }
+        _ if !desc.is_empty() => desc.to_string(),
+        _ if !code.is_empty() => code.to_string(),
+        _ => "нет access_token".to_string(),
+    }
+}
+
 fn parse_oauth_token(status: u16, body: &str) -> Result<serde_json::Value, String> {
     let v: serde_json::Value = serde_json::from_str(body)
         .map_err(|e| format!("Разбор ответа OAuth (HTTP {status}): {e}"))?;
     if v.get("access_token").is_none() {
-        let msg = v
-            .get("error_description")
-            .or_else(|| v.get("error"))
-            .or_else(|| v.get("message"))
-            .and_then(|x| x.as_str())
-            .unwrap_or("нет access_token");
-        return Err(format!("OAuth: {msg}"));
+        return Err(format!("OAuth: {}", oauth_error_message(&v)));
     }
     Ok(v)
 }
@@ -231,15 +260,8 @@ fn token_request(app: &AppHandle, form: &[(&str, &str)]) -> Result<serde_json::V
                 let (_, _, body) = read_body(r).unwrap_or((code, String::new(), String::new()));
                 if !is_cloudflare_page(&body) {
                     let msg = serde_json::from_str::<serde_json::Value>(&body)
-                        .ok()
-                        .and_then(|v| {
-                            v.get("error_description")
-                                .or_else(|| v.get("error"))
-                                .or_else(|| v.get("hint"))
-                                .and_then(|x| x.as_str())
-                                .map(|s| s.to_string())
-                        })
-                        .unwrap_or_else(|| format!("HTTP {code}"));
+                        .map(|v| oauth_error_message(&v))
+                        .unwrap_or_else(|_| format!("HTTP {code}"));
                     return Err(format!("OAuth: {msg}"));
                 }
             }
@@ -375,7 +397,7 @@ fn emit_auth_changed(app: &AppHandle) {
     let _ = app.emit("oauth-changed", status_of(&state));
 }
 
-fn exchange_code(app: AppHandle, code: String) {
+fn exchange_code(app: AppHandle, code: String, gen: u64) {
     let state = app.state::<AppState>();
     let data = state.oauth.lock().map(|d| d.clone()).unwrap_or_default();
     let v = match token_request(&app, &[
@@ -388,12 +410,17 @@ fn exchange_code(app: AppHandle, code: String) {
     ]) {
         Ok(v) => v,
         Err(e) => {
-            AUTH_RUNNING.store(false, Ordering::SeqCst);
-            let _ = app.emit("oauth-error", e);
-            emit_auth_changed(&app);
+            if auth_gen_is(gen) {
+                AUTH_RUNNING.store(false, Ordering::SeqCst);
+                let _ = app.emit("oauth-error", e);
+                emit_auth_changed(&app);
+            }
             return;
         }
     };
+    if !auth_gen_is(gen) {
+        return;
+    }
     let mut updated = data.clone();
     apply_token_response(&mut updated, &v);
     if let Some(tok) = &updated.access_token {
@@ -401,12 +428,14 @@ fn exchange_code(app: AppHandle, code: String) {
         updated.username = name;
         updated.user_id = id;
     }
+    if !auth_gen_is(gen) {
+        return;
+    }
     if let Ok(mut guard) = state.oauth.lock() {
         *guard = updated;
     }
     save_oauth(&state);
-    AUTH_RUNNING.store(false, Ordering::SeqCst);
-    emit_auth_changed(&app);
+    finish_auth_attempt(&app, gen, true);
 }
 
 fn respond(stream: &mut std::net::TcpStream, status: &str, html: &str) {
@@ -422,13 +451,50 @@ fn respond(stream: &mut std::net::TcpStream, status: &str, html: &str) {
     let _ = stream.flush();
 }
 
-fn spawn_callback_listener(app: AppHandle, expected_state: String) {
-    let listener = match TcpListener::bind(("127.0.0.1", 17372)) {
+/// Binds the OAuth callback port, retrying briefly while a previous listener
+/// (cancelled during re-login) is still releasing it.
+fn bind_callback_listener() -> std::io::Result<TcpListener> {
+    let mut last: Option<std::io::Error> = None;
+    for _ in 0..30 {
+        match TcpListener::bind(("127.0.0.1", 17372)) {
+            Ok(l) => return Ok(l),
+            Err(e) => {
+                let in_use = e.kind() == std::io::ErrorKind::AddrInUse;
+                last = Some(e);
+                if !in_use {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(60));
+            }
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::other("bind failed")))
+}
+
+fn finish_auth_attempt(app: &AppHandle, gen: u64, reset_url: bool) {
+    if auth_gen_is(gen) {
+        AUTH_RUNNING.store(false, Ordering::SeqCst);
+        if reset_url {
+            if let Ok(mut guard) = AUTH_URL.lock() {
+                *guard = None;
+            }
+        }
+        emit_auth_changed(app);
+    }
+}
+
+fn spawn_callback_listener(app: AppHandle, expected_state: String, gen: u64) {
+    let listener = match bind_callback_listener() {
         Ok(l) => l,
         Err(e) => {
-            AUTH_RUNNING.store(false, Ordering::SeqCst);
-            let _ = app.emit("oauth-error", format!("Не удалось открыть порт 17372: {e}"));
-            emit_auth_changed(&app);
+            if auth_gen_is(gen) {
+                AUTH_RUNNING.store(false, Ordering::SeqCst);
+                if let Ok(mut guard) = AUTH_URL.lock() {
+                    *guard = None;
+                }
+                let _ = app.emit("oauth-error", format!("Не удалось открыть порт 17372: {e}"));
+                emit_auth_changed(&app);
+            }
             return;
         }
     };
@@ -436,10 +502,19 @@ fn spawn_callback_listener(app: AppHandle, expected_state: String) {
     std::thread::spawn(move || {
         let started = Instant::now();
         loop {
-            if AUTH_CANCEL.load(Ordering::SeqCst) || started.elapsed() > Duration::from_secs(300) {
-                AUTH_RUNNING.store(false, Ordering::SeqCst);
-                let _ = app.emit("oauth-error", "Время ожидания входа истекло".to_string());
-                emit_auth_changed(&app);
+            if !auth_gen_is(gen) {
+                // Superseded by a newer login attempt or credentials were re-saved.
+                return;
+            }
+            if started.elapsed() > Duration::from_secs(300) {
+                if auth_gen_is(gen) {
+                    AUTH_RUNNING.store(false, Ordering::SeqCst);
+                    if let Ok(mut guard) = AUTH_URL.lock() {
+                        *guard = None;
+                    }
+                    let _ = app.emit("oauth-error", "Время ожидания входа истекло".to_string());
+                    emit_auth_changed(&app);
+                }
                 return;
             }
             match listener.accept() {
@@ -475,13 +550,19 @@ fn spawn_callback_listener(app: AppHandle, expected_state: String) {
                             "200 OK",
                             "Вход отменён или отклонён. Вкладку можно закрыть.",
                         );
-                        AUTH_RUNNING.store(false, Ordering::SeqCst);
-                        let _ = app.emit("oauth-error", format!("osu! отклонил вход: {e}"));
-                        emit_auth_changed(&app);
+                        if auth_gen_is(gen) {
+                            AUTH_RUNNING.store(false, Ordering::SeqCst);
+                            let _ = app.emit("oauth-error", format!("osu! отклонил вход: {e}"));
+                            emit_auth_changed(&app);
+                        }
                         return;
                     }
                     if state.as_deref() != Some(expected_state.as_str()) {
-                        respond(&mut stream, "400 Bad Request", "Неверный state.");
+                        respond(
+                            &mut stream,
+                            "400 Bad Request",
+                            "Ссылка устарела или открыта вручную. Вернись в Aura и нажми «Открыть ссылку ещё раз».",
+                        );
                         continue;
                     }
                     if let Some(code) = code {
@@ -490,7 +571,7 @@ fn spawn_callback_listener(app: AppHandle, expected_state: String) {
                             "200 OK",
                             "Авторизация завершена — можно закрыть вкладку и вернуться в osu!.",
                         );
-                        exchange_code(app.clone(), code);
+                        exchange_code(app.clone(), code, gen);
                         return;
                     }
                     respond(&mut stream, "400 Bad Request", "В ответе нет кода авторизации.");
@@ -532,6 +613,8 @@ pub fn oauth_save_credentials(
             };
         }
     }
+    // Any in-flight attempt uses the old credentials: invalidate it so the port is freed.
+    invalidate_auth_attempt();
     save_oauth(&state);
     let st = status_of(&state);
     let _ = app.emit("oauth-changed", st.clone());
@@ -554,8 +637,10 @@ pub fn oauth_login(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<
         }
         return Err("Уже ожидаем вход в браузере — заверши его в открытой вкладке.".into());
     }
-    AUTH_CANCEL.store(false, Ordering::SeqCst);
-    let nonce = format!("{:x}{:x}", now_secs(), std::process::id());
+    // New generation: any previous listener (even one that has not yet noticed
+    // it was superseded) exits on its next tick and releases the port.
+    let gen = AUTH_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let nonce = format!("{:x}{:x}{:x}", now_secs(), std::process::id(), gen);
     let url = format!(
         "{AUTHORIZE_URL}?client_id={}&redirect_uri={}&response_type=code&scope={}&state={}",
         url_encode(data.client_id.trim()),
@@ -566,7 +651,8 @@ pub fn oauth_login(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<
     if let Ok(mut guard) = AUTH_URL.lock() {
         *guard = Some(url.clone());
     }
-    spawn_callback_listener(app.clone(), nonce);
+    AUTH_RUNNING.store(true, Ordering::SeqCst);
+    spawn_callback_listener(app.clone(), nonce, gen);
     open_in_default_browser(&url);
     let _ = app.emit("oauth-changed", status_of(&state));
     Ok(())
@@ -1039,6 +1125,7 @@ mod bridge {
                         WebviewWindowBuilder::new(&app2, "api-bridge", WebviewUrl::External(url))
                             .title("Aura API bridge")
                             .visible(false)
+                            .focused(false)
                             .decorations(false)
                             .skip_taskbar(true)
                             .shadow(false)

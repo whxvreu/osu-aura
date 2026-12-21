@@ -44,6 +44,12 @@ function humanizeError(raw: string): string {
   if (msg === "UNAUTHORIZED" || msg.includes("Требуется вход")) {
     return "Сессия osu! истекла — войди через браузер ещё раз.";
   }
+  if (msg.includes("Client authentication failed") || msg.includes("invalid_client")) {
+    return "osu! не принял ключи (invalid_client). Проверь в приложении OAuth: Callback URL = http://127.0.0.1:17372/callback, Client ID и Client Secret.";
+  }
+  if (msg.includes("invalid_grant")) {
+    return "Код авторизации устарел — нажми «Открыть ссылку ещё раз» и войди заново.";
+  }
   msg = msg.replace(/^Error:\s*/i, "");
   return msg || "Неизвестная ошибка";
 }
@@ -404,10 +410,14 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                 <button
                   type="button"
                   className="imaps__primary"
-                  disabled={busy || oauth.authorizing}
+                  disabled={busy}
                   onClick={() => void saveCreds()}
                 >
-                  {oauth.authorizing ? "Ожидаем вход в браузере…" : "Сохранить и войти через браузер"}
+                  {busy
+                    ? "Сохраняем…"
+                    : oauth.authorizing && !editCreds
+                      ? "Ожидаем вход в браузере…"
+                      : "Сохранить и войти через браузер"}
                 </button>
                 {oauth.authorizing && (
                   <button type="button" className="imaps__ghost" onClick={() => void login()}>
