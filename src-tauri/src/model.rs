@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Serialize, Deserialize, Default, Debug)]
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MapInfo {
     pub key: String,
@@ -28,7 +28,7 @@ pub struct MapInfo {
     pub has_bg: bool,
 }
 
-#[derive(Clone, Serialize, Deserialize, Default, Debug)]
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Hits {
     pub n300: u32,
@@ -38,7 +38,7 @@ pub struct Hits {
     pub slider_breaks: u32,
 }
 
-#[derive(Clone, Serialize, Deserialize, Default, Debug)]
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PpInfo {
     pub live: f64,
@@ -46,7 +46,7 @@ pub struct PpInfo {
     pub delta: f64,
 }
 
-#[derive(Clone, Serialize, Deserialize, Default, Debug)]
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Gameplay {
     pub active: bool,
@@ -66,7 +66,7 @@ pub struct Gameplay {
 }
 
 /// Detailed score shown on the results / replay info screen.
-#[derive(Clone, Serialize, Deserialize, Default, Debug)]
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ResultInfo {
     pub score: i64,
@@ -79,14 +79,15 @@ pub struct ResultInfo {
     pub mods_str: String,
 }
 
-#[derive(Clone, Serialize, Deserialize, Default, Debug)]
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Player {
     pub name: String,
-    pub avatar: Option<String>,
+    /// osu! user id the avatar belongs to (0 = unknown).
+    pub uid: u32,
 }
 
-#[derive(Clone, Serialize, Deserialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Palette {
     pub accent: String,
@@ -110,7 +111,132 @@ impl Default for Palette {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize, Default, Debug)]
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TabletAreaPrefs {
+    pub width: f32,
+    pub height: f32,
+    #[serde(default)]
+    pub source: String,
+}
+
+impl TabletAreaPrefs {
+    /// Width/height are stored in millimetres; reject nonsensical values.
+    pub fn valid(&self) -> bool {
+        self.width.is_finite()
+            && self.height.is_finite()
+            && (5.0..=600.0).contains(&self.width)
+            && (5.0..=600.0).contains(&self.height)
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectProbe {
+    pub name: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectResult {
+    pub found: Option<TabletAreaPrefs>,
+    pub probes: Vec<DetectProbe>,
+}
+
+/// One resolved hit object (a hit, a miss, or a slider head) in play order.
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AnalyzerNote {
+    pub index: u32,
+    /// Object time on the real gameplay clock (mods applied), milliseconds.
+    pub time_ms: f64,
+    pub kind: String,
+    pub x: f32,
+    pub y: f32,
+    /// Signed timing error in ms (positive = late). None for misses.
+    pub timing_ms: Option<f32>,
+    /// Cursor distance from the object centre at the press, osu! px.
+    pub aim_px: Option<f32>,
+    /// The same distance in object radii.
+    pub aim_r: Option<f32>,
+    /// Cursor offset relative to the object centre (cursor - centre), osu! px.
+    pub aim_dx: Option<f32>,
+    pub aim_dy: Option<f32>,
+    pub jump_dist: f32,
+    pub jump_time: f32,
+    pub peak_speed: Option<f32>,
+    /// "300" | "100" | "50" | "miss"
+    pub verdict: String,
+    /// "" | "late" | "early" | "edge" | "not_reached" | "timing"
+    pub reason: String,
+}
+
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TabletAdvice {
+    pub have_area: bool,
+    pub area_w: f32,
+    pub area_h: f32,
+    pub source: String,
+    /// "no_area" | "collecting" | "aspect" | "keep" | "shrink" | "enlarge" | "balanced"
+    pub code: String,
+    pub rec_w: f32,
+    pub rec_h: f32,
+    pub delta_pct: f32,
+    pub speed_pressure: f32,
+    pub precision_pressure: f32,
+    pub notes: u32,
+    pub notes_needed: u32,
+    /// Number of sessions (maps) the advice was computed from.
+    #[serde(default)]
+    pub sessions: u32,
+    pub late_share: f32,
+    pub edge_share: f32,
+}
+
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Analyzer {
+    /// "live" | "demo" | "replay"
+    pub source: String,
+    pub active: bool,
+    pub map_name: String,
+    pub player: String,
+    pub mods: String,
+    pub score: i64,
+    pub accuracy: f32,
+    pub replay_file: String,
+    pub win300: f32,
+    pub win100: f32,
+    pub win50: f32,
+    pub notes: u32,
+    pub hits: u32,
+    pub misses: u32,
+    pub timing_mean: f32,
+    pub timing_sigma: f32,
+    pub ur: f32,
+    pub aim_mean_r: f32,
+    pub aim_p90_r: f32,
+    pub late_share: f32,
+    pub early_share: f32,
+    pub edge_share: f32,
+    pub speed_pressure: f32,
+    pub precision_pressure: f32,
+    pub last: Option<AnalyzerNote>,
+    pub recent: Vec<AnalyzerNote>,
+    pub advice: TabletAdvice,
+}
+
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalyzerReport {
+    pub summary: Analyzer,
+    pub notes: Vec<AnalyzerNote>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub connected: bool,
@@ -125,9 +251,12 @@ pub struct Snapshot {
     pub palette: Palette,
     pub edit_mode: bool,
     pub message: Option<String>,
+    /// Live human-error analysis (read-only; never affects the game).
+    #[serde(default)]
+    pub analyzer: Analyzer,
 }
 
-#[derive(Clone, Serialize, Deserialize, Default, Debug)]
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MapMedia {
     pub key: String,
@@ -135,7 +264,7 @@ pub struct MapMedia {
     pub palette: Palette,
 }
 
-#[derive(Clone, Serialize, Deserialize, Default, Debug)]
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PatternStatus {
     pub name: String,
@@ -144,7 +273,7 @@ pub struct PatternStatus {
     pub addr: Option<String>,
 }
 
-#[derive(Clone, Serialize, Deserialize, Default, Debug)]
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Diag {
     pub process_found: bool,

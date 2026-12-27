@@ -5,4 +5,5 @@ src-tauri/gen/
 src-tauri/icons/android/
 src-tauri/icons/ios/
 *.log
+*.exe
 AGENTS.md

@@ -30,6 +30,7 @@ impl Default for Prefs {
             suppress_osu_rp: true,
             discord_app_id: None,
             osu_rp_prev: None,
+            tablet_area: None,
         }
     }
 }
@@ -49,6 +50,9 @@ pub struct Prefs {
     /// Previous value of `DiscordRichPresence` in osu!'s user config (to restore it).
     #[serde(default)]
     pub osu_rp_prev: Option<u32>,
+    /// Current tablet area in millimetres (manual or auto-detected).
+    #[serde(default)]
+    pub tablet_area: Option<crate::model::TabletAreaPrefs>,
 }
 
 pub struct AppState {
@@ -60,7 +64,7 @@ pub struct AppState {
     pub avatar: Mutex<Option<(u32, String)>>,
     /// UID resolved from the local osu! username (when no UID is configured).
     pub auto_uid: Mutex<Option<(String, u32)>>,
-    pub latest: Mutex<Snapshot>,
+    pub latest: Mutex<Arc<Snapshot>>,
     pub diag: Mutex<Diag>,
     pub media: Mutex<HashMap<String, MapMedia>>,
     /// key -> audio file path of the beatmap (for the island visualizer).
@@ -75,6 +79,15 @@ pub struct AppState {
     /// osu! website session cookie (`osu_session`) used by the in-island chat.
     pub chat_cookie: Mutex<Option<String>>,
     pub chat_cookie_path: PathBuf,
+    /// Live human-error analyzer session (live gameplay only; read-only).
+    pub analyzer: Mutex<crate::analyzer::live::AnalyzerSession>,
+    /// Persisted per-map analyzer sessions (historically archived live maps).
+    pub history: Mutex<crate::analyzer::history::AnalyzerHistory>,
+    pub history_path: PathBuf,
+    /// Aggregate tablet advice over all sessions, cached for the live loop.
+    pub advice_cache: Mutex<crate::analyzer::live::AdviceCache>,
+    /// Replay analysis shown instead of the live session until dismissed.
+    pub replay_view: Mutex<Option<crate::model::AnalyzerReport>>,
 }
 
 impl AppState {
@@ -91,6 +104,8 @@ impl AppState {
         let oauth_path = config_dir.join("oauth.json");
         let oauth = crate::osu_api::load_oauth(&oauth_path);
         let chat_cookie_path = config_dir.join("chat.dat");
+        let history_path = config_dir.join("analyzer_history.json");
+        let history = crate::analyzer::history::AnalyzerHistory::load(&history_path);
         let chat_cookie = fs::read_to_string(&chat_cookie_path)
             .ok()
             .map(|s| s.trim().to_string())
@@ -107,7 +122,7 @@ impl AppState {
             prefs_path: Mutex::new(prefs_path),
             avatar: Mutex::new(None),
             auto_uid: Mutex::new(None),
-            latest: Mutex::new(Snapshot::default()),
+            latest: Mutex::new(Arc::new(Snapshot::default())),
             diag: Mutex::new(Diag::default()),
             media: Mutex::new(HashMap::new()),
             audio_paths: Mutex::new(HashMap::new()),
@@ -119,6 +134,11 @@ impl AppState {
             oauth_path,
             chat_cookie: Mutex::new(chat_cookie),
             chat_cookie_path,
+            analyzer: Mutex::new(crate::analyzer::live::AnalyzerSession::default()),
+            history: Mutex::new(history),
+            history_path,
+            advice_cache: Mutex::new(crate::analyzer::live::AdviceCache::default()),
+            replay_view: Mutex::new(None),
         }
     }
 
@@ -135,19 +155,39 @@ impl AppState {
     }
 }
 
+/// Cached osu! install directory (once found it never changes during a session).
+static OSU_DIR_CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 /// Discovers the osu! install directory (registry first, then common paths).
 pub fn discover_osu_dir() -> Option<PathBuf> {
+    if let Some(dir) = OSU_DIR_CACHE.get() {
+        return Some(dir.clone());
+    }
+    let found = discover_osu_dir_uncached();
+    if let Some(dir) = &found {
+        let _ = OSU_DIR_CACHE.set(dir.clone());
+    }
+    found
+}
+
+fn discover_osu_dir_uncached() -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("OSU_DIR") {
         let p = PathBuf::from(dir);
         if p.join("osu!.exe").exists() {
             return Some(p);
         }
     }
-    // HKCR\osu\shell\open\command -> "H:\osu!\osu!.exe" "%1"
-    if let Ok(out) = std::process::Command::new("reg")
-        .args(["query", r"HKCR\osu\shell\open\command", "/ve"])
-        .output()
+    // HKCR\osu\shell\open\command -> "H:\osu!\osu!.exe" "%1".
+    // CREATE_NO_WINDOW is essential: without it every `reg` call flashes a console
+    // window that steals focus and makes the overlay blink.
+    let mut reg = std::process::Command::new("reg");
+    reg.args(["query", r"HKCR\osu\shell\open\command", "/ve"]);
+    #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        reg.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    if let Ok(out) = reg.output() {
         let text = String::from_utf8_lossy(&out.stdout);
         if let Some(start) = text.find('"') {
             let rest = &text[start + 1..];
@@ -592,7 +632,7 @@ fn reset_play_cache(c: &mut LoopCaches, pp: &mut PpEngine) {
 }
 
 fn publish_diag(app: &AppHandle, state: &AppState, d: Diag) {
-    *state.diag.lock().unwrap() = d.clone();
+    *state.diag.lock().unwrap_or_else(|e| e.into_inner()) = d.clone();
     let _ = app.emit("diag", &d);
 }
 
@@ -644,6 +684,8 @@ pub fn spawn_state_loop(app: AppHandle) {
                 }
             }
 
+            let mut last_emitted: Option<Snapshot> = None;
+
             loop {
                 let started = Instant::now();
                 c.tick += 1;
@@ -654,12 +696,11 @@ pub fn spawn_state_loop(app: AppHandle) {
                 let mut snap = Snapshot::default();
                 snap.demo = demo_on;
                 snap.edit_mode = edit;
-                snap.tick = c.tick;
                 snap.palette = c.palette.clone();
 
                 if demo_on {
                     let songs_dir = {
-                        let mut sd = state.songs_dir.lock().unwrap();
+                        let mut sd = state.songs_dir.lock().unwrap_or_else(|e| e.into_inner());
                         if !sd.join("").exists() || !sd.is_dir() {
                             if let Some(dir) = discover_osu_dir() {
                                 *sd = songs_dir_for(&dir);
@@ -679,9 +720,9 @@ pub fn spawn_state_loop(app: AppHandle) {
                         c.demo_songs_dir = Some(songs_dir.clone());
                         c.meta_cache.clear();
                         c.info_cache = None;
-                        *state.demo.lock().unwrap() = None;
+                        *state.demo.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     }
-                    let mut demo_guard = state.demo.lock().unwrap();
+                    let mut demo_guard = state.demo.lock().unwrap_or_else(|e| e.into_inner());
                     if demo_guard.is_none() {
                         *demo_guard = Some(Demo::new(&songs_dir));
                     }
@@ -690,7 +731,7 @@ pub fn spawn_state_loop(app: AppHandle) {
 
                     if let Some(f) = frame {
                         let raw = f.map.raw_map();
-                        let mut pp = state.pp.lock().unwrap();
+                        let mut pp = state.pp.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some((info, palette)) = prepare_map(
                             &raw,
                             &songs_dir,
@@ -752,6 +793,7 @@ pub fn spawn_state_loop(app: AppHandle) {
                                 pp: c.pp_info.clone(),
                                 grade: calc_grade(&hits, accuracy),
                             };
+                            snap.analyzer = crate::analyzer::live::demo_for(&state, c.tick);
                             c.last_time_ms = f.time_ms;
                             c.last_score = f.score;
                             c.last_active = f.active;
@@ -768,24 +810,18 @@ pub fn spawn_state_loop(app: AppHandle) {
                         .clone()
                         .or_else(|| c.cfg_name.clone())
                         .unwrap_or_else(|| "vibecoddd".into());
-                    let av = {
-                        let av_guard = state.avatar.lock().unwrap();
-                        let auto = state
+                    let want = prefs.uid.or_else(|| {
+                        state
                             .auto_uid
                             .lock()
                             .ok()
                             .and_then(|g| g.as_ref().map(|(_, u)| *u))
-                            .filter(|&u| u > 0);
-                        let want = prefs.uid.or(auto).or(Some(2));
-                        av_guard
-                            .as_ref()
-                            .filter(|(uid, _)| Some(*uid) == want)
-                            .map(|(_, d)| d.clone())
-                    };
+                            .filter(|&u| u > 0)
+                    });
                     snap.connected = false;
                     snap.player = Player {
                         name,
-                        avatar: av,
+                        uid: want.unwrap_or(2),
                     };
                     if c.last_diag.elapsed() >= Duration::from_millis(1000) {
                         c.last_diag = Instant::now();
@@ -825,7 +861,7 @@ pub fn spawn_state_loop(app: AppHandle) {
                             match OsuReader::attach() {
                                 Ok(r) => {
                                     if r.songs_dir.is_dir() {
-                                        *state.songs_dir.lock().unwrap() = r.songs_dir.clone();
+                                        *state.songs_dir.lock().unwrap_or_else(|e| e.into_inner()) = r.songs_dir.clone();
                                     }
                                     let mut d = r.diag(None, None);
                                     d.notes.push(format!(
@@ -848,7 +884,7 @@ pub fn spawn_state_loop(app: AppHandle) {
                                         d.osu_dir = Some(dir.to_string_lossy().to_string());
                                         let sd = songs_dir_for(&dir);
                                         if sd.is_dir() {
-                                            *state.songs_dir.lock().unwrap() = sd;
+                                            *state.songs_dir.lock().unwrap_or_else(|e| e.into_inner()) = sd;
                                         }
                                     }
                                     d.demo = false;
@@ -873,11 +909,14 @@ pub fn spawn_state_loop(app: AppHandle) {
                     }
 
                     snap.connected = c.reader.is_some();
-                    let reader_data = c
-                        .reader
-                        .as_ref()
-                        .map(|r| (r.read_state(), r.songs_dir.clone()));
-                    if let Some((raw_state, songs_dir)) = reader_data {
+                    let reader_data = c.reader.as_ref().map(|r| {
+                        let state = r.read_state();
+                        // Timestamp taken right after the memory read so the
+                        // analyzer can align the play clock with cursor samples.
+                        let read_at = Instant::now();
+                        (state, r.songs_dir.clone(), read_at)
+                    });
+                    if let Some((raw_state, songs_dir, read_at)) = reader_data {
                         snap.game_state = match raw_state.status {
                             0 => "menu",
                             1 => "select",
@@ -897,7 +936,7 @@ pub fn spawn_state_loop(app: AppHandle) {
                                 // Song select / menu: mods chosen by the player (drop ScoreV2).
                                 raw_state.menu_mods & !(1 << 29)
                             };
-                            let mut pp = state.pp.lock().unwrap();
+                            let mut pp = state.pp.lock().unwrap_or_else(|e| e.into_inner());
                             if let Some((info, palette)) = prepare_map(
                                 raw_map,
                                 &songs_dir,
@@ -967,7 +1006,7 @@ pub fn spawn_state_loop(app: AppHandle) {
                                         || c.last_retries != g.retries
                                         || (g.score.max(0) as i64) < c.last_score
                                         || (raw_state.play_time as i64 + 2000 < c.last_time_ms && c.last_active);
-                                    let mut pp = state.pp.lock().unwrap();
+                                    let mut pp = state.pp.lock().unwrap_or_else(|e| e.into_inner());
                                     if restarted {
                                         reset_play_cache(&mut c, &mut pp);
                                         c.last_play_sig = play_sig;
@@ -1032,7 +1071,7 @@ pub fn spawn_state_loop(app: AppHandle) {
                                     let accuracy = calc_accuracy(&hits);
                                     let combo = r.max_combo.max(0) as u32;
                                     let score = r.score.max(0);
-                                    let pp = state.pp.lock().unwrap().result_pp(
+                                    let pp = state.pp.lock().unwrap_or_else(|e| e.into_inner()).result_pp(
                                         &hits,
                                         combo,
                                         score as u32,
@@ -1070,12 +1109,44 @@ pub fn spawn_state_loop(app: AppHandle) {
                         });
                         snap.player = Player {
                             name,
-                            avatar: state
-                                .avatar
-                                .lock()
-                                .ok()
-                                .and_then(|a| a.as_ref().filter(|(u, _)| Some(*u) == live_want).map(|(_, d)| d.clone())),
+                            uid: live_want.unwrap_or(0),
                         };
+
+                        let pid = c.reader.as_ref().map(|r| r.proc.pid).unwrap_or(0);
+                        if raw_state.status == 2 && snap.map.is_some() {
+                            if let (Some(g), Some(m)) =
+                                (raw_state.gameplay.as_ref(), snap.map.as_ref())
+                            {
+                                let folder = m.folder.clone();
+                                let osu_file = m.osu_file.clone();
+                                let map_title = format!("{} - {} [{}]", m.artist, m.title, m.version);
+                                let map_md5 = raw_state
+                                    .map
+                                    .as_ref()
+                                    .map(|rm| rm.md5.clone())
+                                    .unwrap_or_default();
+                                let feed = crate::analyzer::live::Feed {
+                                    playing: true,
+                                    play_time: raw_state.play_time,
+                                    audio_time: raw_state.audio_time,
+                                    retries: g.retries,
+                                    mods: g.mods,
+                                    folder: &folder,
+                                    osu_file: &osu_file,
+                                    map_md5: &map_md5,
+                                    map_title: &map_title,
+                                    songs_dir: songs_dir.as_path(),
+                                    hit_errors: &g.hit_errors,
+                                    now: read_at,
+                                    pid,
+                                };
+                                snap.analyzer = crate::analyzer::live::feed(&state, &feed);
+                            } else {
+                                snap.analyzer = crate::analyzer::live::idle(&state);
+                            }
+                        } else {
+                            snap.analyzer = crate::analyzer::live::idle(&state);
+                        }
 
                         if c.last_diag.elapsed() >= Duration::from_millis(900) {
                             c.last_diag = Instant::now();
@@ -1107,11 +1178,7 @@ pub fn spawn_state_loop(app: AppHandle) {
                                 .clone()
                                 .or_else(|| c.cfg_name.clone())
                                 .unwrap_or_else(|| "player".into()),
-                            avatar: state
-                                .avatar
-                                .lock()
-                                .ok()
-                                .and_then(|a| a.as_ref().filter(|(u, _)| Some(*u) == off_want).map(|(_, d)| d.clone())),
+                            uid: off_want.unwrap_or(0),
                         };
                         if c.last_diag.elapsed() >= Duration::from_millis(900) {
                             c.last_diag = Instant::now();
@@ -1125,14 +1192,34 @@ pub fn spawn_state_loop(app: AppHandle) {
                     }
                 }
 
-                {
-                    let mut latest = state.latest.lock().unwrap();
-                    *latest = snap.clone();
+                // Emit only when something actually changed. The tick counter is
+                // stamped after the comparison, so an idle loop stays silent.
+                let changed = match last_emitted.as_ref() {
+                    Some(prev) => *prev != snap,
+                    None => true,
+                };
+                let fast = snap.gameplay.active || (snap.demo && snap.game_state == "playing");
+                let connected = snap.connected || snap.demo;
+                if changed {
+                    last_emitted = Some(snap.clone());
+                    snap.tick = c.tick;
+                    let arc = Arc::new(snap);
+                    if let Ok(mut latest) = state.latest.lock() {
+                        *latest = arc.clone();
+                    }
+                    let _ = app.emit("state", arc.as_ref());
                 }
-                let _ = app.emit("state", &snap);
 
+                // 30 Hz while playing, 5 Hz in menus / select / results, 2 Hz offline.
+                let interval = if fast {
+                    Duration::from_millis(33)
+                } else if connected {
+                    Duration::from_millis(200)
+                } else {
+                    Duration::from_millis(500)
+                };
                 let elapsed = started.elapsed();
-                if let Some(rem) = Duration::from_millis(33).checked_sub(elapsed) {
+                if let Some(rem) = interval.checked_sub(elapsed) {
                     std::thread::sleep(rem);
                 }
             }
@@ -1229,7 +1316,7 @@ pub fn set_demo_mode(app: &AppHandle, enabled: bool) {
     let state = app.state::<AppState>();
     state.demo_mode.store(enabled, Ordering::SeqCst);
     if enabled {
-        *state.demo.lock().unwrap() = None;
+        *state.demo.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
     if let Ok(mut c) = state.diag.lock() {
         c.demo = enabled;
@@ -1240,7 +1327,22 @@ pub fn set_demo_mode(app: &AppHandle, enabled: bool) {
 
 #[tauri::command]
 pub fn get_snapshot(state: tauri::State<'_, AppState>) -> Snapshot {
-    state.latest.lock().map(|s| s.clone()).unwrap_or_default()
+    state
+        .latest
+        .lock()
+        .map(|s| (**s).clone())
+        .unwrap_or_default()
+}
+
+/// Returns the cached avatar data URL only when it belongs to `uid`; the
+/// snapshot itself no longer carries the (large) base64 image.
+#[tauri::command]
+pub fn get_avatar(uid: u32, state: tauri::State<'_, AppState>) -> Option<String> {
+    state
+        .avatar
+        .lock()
+        .ok()
+        .and_then(|a| a.as_ref().filter(|(u, _)| *u == uid).map(|(_, d)| d.clone()))
 }
 
 #[tauri::command]
@@ -1338,7 +1440,7 @@ pub fn set_uid(uid: Option<String>, app: AppHandle) -> Option<u32> {
         .and_then(|s| s.parse::<u32>().ok())
         .filter(|&v| v > 0);
     let changed = {
-        let mut prefs = state.prefs.lock().unwrap();
+        let mut prefs = state.prefs.lock().unwrap_or_else(|e| e.into_inner());
         let changed = prefs.uid != parsed;
         if changed {
             prefs.uid = parsed;
@@ -1371,7 +1473,7 @@ pub fn set_uid(uid: Option<String>, app: AppHandle) -> Option<u32> {
 pub fn set_name(name: Option<String>, app: AppHandle) {
     let state = app.state::<AppState>();
     {
-        let mut prefs = state.prefs.lock().unwrap();
+        let mut prefs = state.prefs.lock().unwrap_or_else(|e| e.into_inner());
         prefs.name = name
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());

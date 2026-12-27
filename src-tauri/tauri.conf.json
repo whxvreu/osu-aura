@@ -12,6 +12,29 @@
   "app": {
     "windows": [
       {
+        "label": "launcher",
+        "title": "osu! Aura",
+        "url": "index.html?view=launcher",
+        "width": 620,
+        "height": 720,
+        "minWidth": 620,
+        "minHeight": 720,
+        "maxWidth": 620,
+        "maxHeight": 720,
+        "resizable": false,
+        "maximizable": false,
+        "fullscreen": false,
+        "transparent": true,
+        "decorations": false,
+        "shadow": false,
+        "alwaysOnTop": false,
+        "skipTaskbar": false,
+        "focus": true,
+        "visible": true,
+        "dragDropEnabled": false,
+        "additionalBrowserArgs": "--autoplay-policy=no-user-gesture-required --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"
+      },
+      {
         "label": "overlay",
         "title": "osu! Aura",
         "transparent": true,
@@ -26,6 +49,27 @@
         "visible": true,
         "width": 1280,
         "height": 720,
+        "dragDropEnabled": false,
+        "additionalBrowserArgs": "--autoplay-policy=no-user-gesture-required --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"
+      },
+      {
+        "label": "analyzer",
+        "title": "osu! Aura — Analyzer",
+        "url": "index.html?view=analyzer",
+        "width": 1040,
+        "height": 720,
+        "minWidth": 880,
+        "minHeight": 560,
+        "resizable": true,
+        "maximizable": false,
+        "fullscreen": false,
+        "transparent": true,
+        "decorations": false,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": false,
+        "focus": true,
+        "visible": false,
         "dragDropEnabled": false,
         "additionalBrowserArgs": "--autoplay-policy=no-user-gesture-required --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"
       }

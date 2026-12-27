@@ -1,8 +1,10 @@
-import type { CSSProperties } from "react";
+import { memo, type CSSProperties } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { clamp, fmtInt, fmtPp, fmtScore, fmtTime } from "../format";
 import { dict, useLang } from "../i18n";
 import { useApp } from "../store";
 import type { Palette } from "../types";
+import { adviceHeadline, signed } from "../analyzerText";
 
 const RU = {
   waitingHits: "ожидание хитов",
@@ -38,14 +40,26 @@ function useArt(): { style: CSSProperties; has: boolean } {
   return { style: useArtStyle(), has };
 }
 
-export function AccuracyWidget() {
+function AccuracyWidgetImpl() {
   const T = dict(useLang(), RU, EN);
-  const gp = useApp((s) => s.snapshot.gameplay);
+  const { accuracy, n300, n100, n50, miss } = useApp(
+    useShallow((s) => {
+      const gp = s.snapshot.gameplay;
+      const h = gp.hits;
+      return {
+        accuracy: gp.accuracy,
+        n300: h.n300,
+        n100: h.n100,
+        n50: h.n50,
+        miss: h.miss,
+      };
+    }),
+  );
   const { style, has } = useArt();
-  const hits = gp.hits;
-  const total = hits.n300 + hits.n100 + hits.n50 + hits.miss;
-  const acc = total > 0 ? clamp(gp.accuracy, 0, 100) : 0;
-  const accText = total > 0 ? gp.accuracy.toFixed(2) : "100.00";
+  const hits = { n300, n100, n50, miss };
+  const total = n300 + n100 + n50 + miss;
+  const acc = total > 0 ? clamp(accuracy, 0, 100) : 0;
+  const accText = total > 0 ? accuracy.toFixed(2) : "100.00";
   const r = 66;
   const c = 2 * Math.PI * r;
   const dash = c * (acc / 100);
@@ -87,14 +101,19 @@ const GRADE_TONE: Record<string, string> = {
   D: "grade--d",
 };
 
-export function GradeWidget() {
+function GradeWidgetImpl() {
   const T = dict(useLang(), RU, EN);
-  const grade = useApp((s) => s.snapshot.gameplay.grade);
-  const acc = useApp((s) => s.snapshot.gameplay.accuracy);
-  const total = useApp((s) => {
-    const h = s.snapshot.gameplay.hits;
-    return h.n300 + h.n100 + h.n50 + h.miss;
-  });
+  const { grade, acc, total } = useApp(
+    useShallow((s) => {
+      const gp = s.snapshot.gameplay;
+      const h = gp.hits;
+      return {
+        grade: gp.grade,
+        acc: gp.accuracy,
+        total: h.n300 + h.n100 + h.n50 + h.miss,
+      };
+    }),
+  );
   const { style, has } = useArt();
   const g = total > 0 && grade && grade !== "-" ? grade : "–";
   return (
@@ -114,7 +133,7 @@ export function GradeWidget() {
   );
 }
 
-export function ComboBoxWidget() {
+function ComboBoxWidgetImpl() {
   const combo = useApp((s) => s.snapshot.gameplay.combo);
   const maxCombo = useApp((s) => s.snapshot.gameplay.maxCombo);
   const mapMax = useApp((s) => s.snapshot.map?.maxCombo ?? 0);
@@ -142,12 +161,16 @@ export function ComboBoxWidget() {
   );
 }
 
-export function MapPpWidget() {
-  const map = useApp((s) => s.snapshot.map);
+function MapPpWidgetImpl() {
+  const { pp, stars, modsStr } = useApp(
+    useShallow((s) => ({
+      pp: s.snapshot.map?.previewPp ?? 0,
+      stars: s.snapshot.map?.stars ?? 0,
+      modsStr: s.snapshot.map?.modsStr ?? "",
+    })),
+  );
   const { style, has } = useArt();
-  const pp = map?.previewPp ?? 0;
-  const stars = map?.stars ?? 0;
-  const mods = map && map.modsStr && map.modsStr !== "NM" ? map.modsStr : "NM";
+  const mods = modsStr && modsStr !== "NM" ? modsStr : "NM";
   return (
     <div className={artClass("w-mappp", has)} style={style}>
       <div className="w-head">
@@ -169,8 +192,8 @@ export function MapPpWidget() {
   );
 }
 
-export function LivePpWidget() {
-  const pp = useApp((s) => s.snapshot.gameplay.pp);
+function LivePpWidgetImpl() {
+  const live = useApp((s) => s.snapshot.gameplay.pp?.live ?? 0);
   return (
     <div className={artClass("w-livepp-compact", false)}>
       <span className="w-livepp-compact__label">
@@ -178,28 +201,39 @@ export function LivePpWidget() {
         Live PP
       </span>
       <span className="w-livepp-compact__value">
-        {fmtPp(pp?.live)}
+        {fmtPp(live)}
         <em>pp</em>
       </span>
     </div>
   );
 }
 
-export function ScoreWidget() {
-  const gp = useApp((s) => s.snapshot.gameplay);
+function ScoreWidgetImpl() {
+  const { score, accuracy, combo, grade, total } = useApp(
+    useShallow((s) => {
+      const gp = s.snapshot.gameplay;
+      const h = gp.hits;
+      return {
+        score: gp.score,
+        accuracy: gp.accuracy,
+        combo: gp.combo,
+        grade: gp.grade,
+        total: h.n300 + h.n100 + h.n50 + h.miss,
+      };
+    }),
+  );
   const { style, has } = useArt();
-  const total = gp.hits.n300 + gp.hits.n100 + gp.hits.n50 + gp.hits.miss;
   return (
     <div className={artClass("w-score", has)} style={style}>
       <div className="w-head">
         <span className="w-label">Score</span>
         <span className="w-dot w-dot--accent" />
       </div>
-      <div className="w-score-value">{fmtScore(gp.score)}</div>
+      <div className="w-score-value">{fmtScore(score)}</div>
       <div className="w-score-foot">
-        <span className="w-chip">{gp.accuracy.toFixed(2)}% acc</span>
-        <span className="w-chip">{fmtInt(gp.combo)}x combo</span>
-        <span className="w-chip">{total > 0 ? `grade ${gp.grade}` : "grade –"}</span>
+        <span className="w-chip">{accuracy.toFixed(2)}% acc</span>
+        <span className="w-chip">{fmtInt(combo)}x combo</span>
+        <span className="w-chip">{total > 0 ? `grade ${grade}` : "grade –"}</span>
       </div>
     </div>
   );
@@ -213,12 +247,14 @@ function errorColor(err: number): string {
   return "#32D74B";
 }
 
-export function HitErrorWidget() {
+function HitErrorWidgetImpl() {
   const T = dict(useLang(), RU, EN);
-  const errors = useApp((s) => s.snapshot.gameplay.hitErrors);
+  // Join into a value-equal key so the widget only re-renders when the
+  // hit-error window actually changes, not on every gameplay tick.
+  const errorsKey = useApp((s) => s.snapshot.gameplay.hitErrors.slice(-40).join(","));
   const ur = useApp((s) => s.snapshot.gameplay.ur);
   const { style, has } = useArt();
-  const recent = errors.slice(-40);
+  const recent = errorsKey ? errorsKey.split(",").map(Number) : [];
   const early = recent.filter((e) => e < 0).length;
   const late = recent.filter((e) => e > 0).length;
   const mean =
@@ -278,19 +314,124 @@ export function HitErrorWidget() {
   );
 }
 
+const ANALYZER_RU = {
+  notes: (n: number) => `${n} нот`,
+  idle: "ожидание",
+  waiting: "Жду попадания…",
+};
+const ANALYZER_EN: typeof ANALYZER_RU = {
+  notes: (n: number) => `${n} notes`,
+  idle: "idle",
+  waiting: "Waiting for hits…",
+};
+
+function timingTone(ms: number | null | undefined): string {
+  if (ms == null) return "is-miss";
+  if (Math.abs(ms) <= 8) return "is-great";
+  return ms > 0 ? "is-late" : "is-early";
+}
+
+function noteTone(n: { verdict: string }): string {
+  if (n.verdict === "miss") return "is-miss";
+  if (n.verdict === "300") return "is-great";
+  if (n.verdict === "100") return "is-ok";
+  return "is-meh";
+}
+
+function AnalyzerWidgetImpl() {
+  const lang = useLang();
+  const T = dict(lang, ANALYZER_RU, ANALYZER_EN);
+  const a = useApp((s) => s.snapshot.analyzer);
+  const { style, has } = useArt();
+  const last = a.last;
+  const timing = last?.timingMs ?? null;
+  return (
+    <div className={artClass("w-analyzer", has)} style={style}>
+      <div className="w-head">
+        <span className="w-label">Analyzer</span>
+        <span className="w-an__count">{a.active ? T.notes(a.notes) : T.idle}</span>
+      </div>
+      {!last ? (
+        <div className="w-an__empty">{T.waiting}</div>
+      ) : (
+        <>
+          <div className="w-an__last">
+            <div className="w-an__values">
+              <span className={`w-an__timing ${last.verdict === "miss" ? "is-miss" : timingTone(timing)}`}>
+                {last.verdict === "miss" ? "MISS" : `${signed(timing ?? 0, 1)} ms`}
+              </span>
+              <span className="w-an__aim">
+                {last.aimR != null ? `${last.aimR.toFixed(2)}R` : "—"}
+              </span>
+            </div>
+            <div className="w-an__meter" aria-hidden="true">
+              <span className="w-an__zone" />
+              <span className="w-an__axis" />
+              {timing != null && (
+                <span
+                  className={`w-an__dot ${timingTone(timing)}`}
+                  style={{ left: `${50 + clamp(timing / 60, -1, 1) * 50}%` }}
+                />
+              )}
+            </div>
+            <div className="w-an__aimbar" aria-hidden="true">
+              <span
+                className={`w-an__aimfill ${
+                  (last.aimR ?? 0) > 0.85
+                    ? "is-bad"
+                    : (last.aimR ?? 0) > 0.55
+                      ? "is-warn"
+                      : "is-good"
+                }`}
+                style={{ width: `${clamp((last.aimR ?? 0) / 1.2, 0, 1) * 100}%` }}
+              />
+            </div>
+          </div>
+          <div className="w-an__strip" aria-hidden="true">
+            {a.recent.map((n, i) => (
+              <span
+                key={i}
+                className={`w-an__pip ${last && i === a.recent.length - 1 ? "is-current " : ""}${noteTone(n)} ${
+                  n.reason === "edge" ? "is-edge" : ""
+                }`}
+                style={{ height: `${34 + Math.min(60, (n.aimR ?? 0.15) * 50)}%` }}
+              />
+            ))}
+          </div>
+          <div className="w-an__foot">
+            <span>
+              <i>σ</i> {a.timingSigma.toFixed(1)} ms
+            </span>
+            <span>
+              <i>UR</i> {a.ur.toFixed(0)}
+            </span>
+            <span>
+              <i>aim</i> {a.aimMeanR.toFixed(2)}R
+            </span>
+          </div>
+          <div className={`w-an__advice is-${a.advice.code}`}>
+            {adviceHeadline(a.advice, lang)}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function hpTone(hp: number): string {
   if (hp > 0.55) return "hp--good";
   if (hp > 0.3) return "hp--warn";
   return "hp--danger";
 }
 
-export function PlayerHpWidget() {
-  const player = useApp((s) => s.snapshot.player);
+function PlayerHpWidgetImpl() {
+  const playerName = useApp((s) => s.snapshot.player.name);
+  const avatar = useApp((s) => s.avatar);
   const hp = useApp((s) => s.snapshot.gameplay.hp);
   const active = useApp((s) => s.snapshot.gameplay.active);
   const { style, has } = useArt();
   const value = active ? clamp(hp, 0, 1) : 0;
-  const name = player.name?.trim() || "player";
+  const name = playerName?.trim() || "player";
   const initial = name.slice(0, 1).toUpperCase();
   return (
     <div className={artClass("w-playerhp", has)} style={style}>
@@ -300,8 +441,8 @@ export function PlayerHpWidget() {
       </div>
       <div className="w-php-row">
         <div className="w-avatar">
-          {player.avatar ? (
-            <img src={player.avatar} alt="" draggable={false} />
+          {avatar ? (
+            <img src={avatar} alt="" draggable={false} />
           ) : (
             <span className="w-avatar__mono">{initial}</span>
           )}
@@ -329,16 +470,56 @@ export function PlayerHpWidget() {
 
 const HIT_COLORS = ["hit--300", "hit--100", "hit--50", "hit--miss"];
 
-export function MapProgressWidget() {
+function MapProgressWidgetImpl() {
   const T = dict(useLang(), RU, EN);
-  const map = useApp((s) => s.snapshot.map);
-  const gp = useApp((s) => s.snapshot.gameplay);
+  const {
+    progress: rawProgress,
+    timeMs,
+    n300,
+    n100,
+    n50,
+    miss,
+    grade,
+    hasMap,
+    title,
+    artist,
+    creator,
+    version,
+    modsStr,
+    stars,
+    bpm,
+    lengthMs,
+  } = useApp(
+    useShallow((s) => {
+      const m = s.snapshot.map;
+      const gp = s.snapshot.gameplay;
+      const h = gp.hits;
+      return {
+        progress: gp.progress,
+        timeMs: gp.timeMs,
+        n300: h.n300,
+        n100: h.n100,
+        n50: h.n50,
+        miss: h.miss,
+        grade: gp.grade,
+        hasMap: Boolean(m),
+        title: m?.title ?? "",
+        artist: m?.artist ?? "",
+        creator: m?.creator ?? "",
+        version: m?.version ?? "",
+        modsStr: m?.modsStr ?? "",
+        stars: m?.stars ?? 0,
+        bpm: m?.bpm ?? 0,
+        lengthMs: m?.lengthMs ?? 0,
+      };
+    }),
+  );
   const { style, has } = useArt();
-  const progress = clamp(gp.progress, 0, 1);
-  const totalMs = map?.lengthMs ?? 0;
-  const elapsed = clamp(gp.timeMs, 0, totalMs || gp.timeMs);
-  const h = gp.hits;
-  const mods = map && map.modsStr && map.modsStr !== "NM" ? map.modsStr : null;
+  const progress = clamp(rawProgress, 0, 1);
+  const totalMs = lengthMs;
+  const elapsed = clamp(timeMs, 0, totalMs || timeMs);
+  const h = { n300, n100, n50, miss };
+  const mods = modsStr && modsStr !== "NM" ? modsStr : null;
   const hits: Array<[string, number]> = [
     ["300", h.n300],
     ["100", h.n100],
@@ -358,19 +539,19 @@ export function MapProgressWidget() {
       <div className="w-progress__top">
         <div className="w-progress__titles">
           <div className="w-progress__title">
-            {map?.title?.trim() || T.noMap}
+            {title.trim() || T.noMap}
           </div>
           <div className="w-progress__artist">
-            {map ? `${map.artist} · ${map.creator} // ${map.version}` : "osu!standard"}
+            {hasMap ? `${artist} · ${creator} // ${version}` : "osu!standard"}
           </div>
         </div>
         <div className="w-progress__meta">
           {mods && <span className="w-pill">{mods}</span>}
-          {map && map.stars > 0 && (
-            <span className="w-pill w-pill--gold">{map.stars.toFixed(2)}★</span>
+          {hasMap && stars > 0 && (
+            <span className="w-pill w-pill--gold">{stars.toFixed(2)}★</span>
           )}
-          {map && map.bpm > 0 && (
-            <span className="w-pill">{Math.round(map.bpm)} BPM</span>
+          {hasMap && bpm > 0 && (
+            <span className="w-pill">{Math.round(bpm)} BPM</span>
           )}
         </div>
       </div>
@@ -378,7 +559,7 @@ export function MapProgressWidget() {
         <div className="w-progress__fill" style={{ width: `${progress * 100}%` }}>
           <div className="w-progress__knob" />
         </div>
-        {gp.hits.n300 + gp.hits.n100 + gp.hits.n50 + gp.hits.miss > 0 && (
+        {n300 + n100 + n50 + miss > 0 && (
           <div className="w-progress__segs" aria-hidden="true">
             {segs.map((s) => (
               <span
@@ -403,13 +584,24 @@ export function MapProgressWidget() {
             </span>
           ))}
         </div>
-        <div className={`w-progress__grade ${GRADE_TONE[gp.grade] ?? "grade--none"}`}>
-          {gp.grade && gp.grade !== "-" ? gp.grade : "–"}
+        <div className={`w-progress__grade ${GRADE_TONE[grade] ?? "grade--none"}`}>
+          {grade && grade !== "-" ? grade : "–"}
         </div>
       </div>
     </div>
   );
 }
+
+export const AccuracyWidget = memo(AccuracyWidgetImpl);
+export const GradeWidget = memo(GradeWidgetImpl);
+export const ComboBoxWidget = memo(ComboBoxWidgetImpl);
+export const MapPpWidget = memo(MapPpWidgetImpl);
+export const LivePpWidget = memo(LivePpWidgetImpl);
+export const ScoreWidget = memo(ScoreWidgetImpl);
+export const HitErrorWidget = memo(HitErrorWidgetImpl);
+export const AnalyzerWidget = memo(AnalyzerWidgetImpl);
+export const PlayerHpWidget = memo(PlayerHpWidgetImpl);
+export const MapProgressWidget = memo(MapProgressWidgetImpl);
 
 /** Palette object is passed to CSS by App; exported for tests/typing. */
 export const WIDGET_TONES = (p: Palette) => ({

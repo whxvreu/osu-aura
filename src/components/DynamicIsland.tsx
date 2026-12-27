@@ -6,10 +6,12 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { api, IS_TAURI, mockPointer } from "../api";
 import { clamp, fmtInt, fmtPp, fmtTime } from "../format";
 import { dict, useLang } from "../i18n";
 import { useApp, useLayout } from "../store";
+import { AnalyzerBody } from "./AnalyzerBody";
 import { MapSearch } from "./MapSearch";
 import { Visualizer } from "./Visualizer";
 
@@ -36,6 +38,13 @@ const RU = {
   ppForScore: (pp: string) => `PP за этот скор: ${pp} pp`,
   closeSearchLabel: "Закрыть поиск карт",
   closeEsc: "Закрыть (Esc)",
+  analyzeReplay: "Проанализировать реплей",
+  analyzingReplay: "Анализирую…",
+  analyzeReplayHint: "Разобрать только что сыгранный реплей в окне анализатора",
+  replayError: "Не удалось найти или разобрать реплей",
+  analyzerTitle: "osu! Aura · анализатор",
+  analyzerSub: "Ошибки по нотам, визуализация и совет по области планшета",
+  backToSearch: "Поиск карт",
 };
 const EN: typeof RU = {
   offline: "osu! is not running",
@@ -57,6 +66,13 @@ const EN: typeof RU = {
   ppForScore: (pp: string) => `PP for this score: ${pp} pp`,
   closeSearchLabel: "Close beatmap search",
   closeEsc: "Close (Esc)",
+  analyzeReplay: "Analyze replay",
+  analyzingReplay: "Analyzing…",
+  analyzeReplayHint: "Review the replay you just played in the analyzer window",
+  replayError: "Could not find or parse the replay",
+  analyzerTitle: "osu! Aura · analyzer",
+  analyzerSub: "Per-note errors, visualizer and tablet area advice",
+  backToSearch: "Beatmap search",
 };
 
 interface DynamicIslandProps {
@@ -66,7 +82,19 @@ interface DynamicIslandProps {
 }
 
 export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: DynamicIslandProps) {
-  const snapshot = useApp((s) => s.snapshot);
+  const { map, gp, result, demo, connected, gameState } = useApp(
+    useShallow((s) => {
+      const snap = s.snapshot;
+      return {
+        map: snap.map,
+        gp: snap.gameplay,
+        result: snap.result,
+        demo: snap.demo,
+        connected: snap.connected,
+        gameState: snap.gameState,
+      };
+    }),
+  );
   const editMode = useApp((s) => s.editMode);
   const lang = useLang();
   const T = dict(lang, RU, EN);
@@ -74,28 +102,35 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
     s.snapshot.map ? s.media[s.snapshot.map.key]?.bgData ?? null : null,
   );
 
-  const map = snapshot.map;
-  const gp = snapshot.gameplay;
-  const result = snapshot.result;
   const active = gp.active;
   const resultMode = result != null;
-  const demo = snapshot.demo;
   const offline = !map && !demo;
 
-  // Dev-only: `?mockSearch` opens the search panel with mock results in the browser preview.
+  // Dev-only: `?mockSearch` opens the search panel in the browser preview,
+  // `?mockAnalyzer` opens the embedded analyzer panel directly.
   const mockSearch =
     !IS_TAURI &&
     typeof window !== "undefined" &&
     new URLSearchParams(window.location.search).has("mockSearch");
+  const mockAnalyzer =
+    !IS_TAURI &&
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).has("mockAnalyzer");
   const [hover, setHover] = useState(false);
-  const [expanded, setExpanded] = useState(mockSearch);
+  const [expanded, setExpanded] = useState(mockSearch || mockAnalyzer);
   const [hold, setHold] = useState(0);
   const [holding, setHolding] = useState(false);
   const [browserOpen, setBrowserOpen] = useState(mockSearch);
+  const [analyzerOpen, setAnalyzerOpen] = useState(mockAnalyzer);
+  const [resultPanel, setResultPanel] = useState(false);
+  const [analyzingReplay, setAnalyzingReplay] = useState(false);
+  const [replayError, setReplayError] = useState<string | null>(null);
   const expandedRef = useRef(expanded);
   const activeRef = useRef(active);
   const resultModeRef = useRef(resultMode);
   const browserOpenRef = useRef(browserOpen);
+  const analyzerOpenRef = useRef(analyzerOpen);
+  const resultPanelRef = useRef(resultPanel);
   const islandRef = useRef<HTMLDivElement>(null);
   const resetTimer = useRef<number | null>(null);
 
@@ -103,26 +138,90 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
   activeRef.current = active;
   resultModeRef.current = resultMode;
   browserOpenRef.current = browserOpen;
+  analyzerOpenRef.current = analyzerOpen;
+  resultPanelRef.current = resultPanel;
+  const panelOpen = browserOpen || analyzerOpen;
+
+  const closePanels = useCallback(() => {
+    if (!browserOpenRef.current && !analyzerOpenRef.current) return;
+    browserOpenRef.current = false;
+    analyzerOpenRef.current = false;
+    setBrowserOpen(false);
+    setAnalyzerOpen(false);
+    setExpanded(false);
+    setHolding(false);
+    setHold(0);
+    setHover(false);
+    setReplayError(null);
+    void api.setOverlayInteractive(false);
+  }, []);
+  const closeSearch = closePanels;
 
   const openSearch = useCallback(() => {
     if (browserOpenRef.current) return;
+    analyzerOpenRef.current = false;
+    setAnalyzerOpen(false);
     browserOpenRef.current = true;
     setBrowserOpen(true);
     setExpanded(true);
     setHolding(false);
     setHold(0);
+    setHover(false);
     void api.setOverlayInteractive(true);
   }, []);
 
-  const closeSearch = useCallback(() => {
-    if (!browserOpenRef.current) return;
+  const openAnalyzerPanel = useCallback(() => {
     browserOpenRef.current = false;
     setBrowserOpen(false);
+    analyzerOpenRef.current = true;
+    setAnalyzerOpen(true);
+    setExpanded(true);
+    setHolding(false);
+    setHold(0);
+    setHover(false);
+    setReplayError(null);
+    void api.setOverlayInteractive(true);
+  }, []);
+
+  const backToSearch = useCallback(() => {
+    if (!analyzerOpenRef.current) return;
+    analyzerOpenRef.current = false;
+    setAnalyzerOpen(false);
+    openSearch();
+  }, [openSearch]);
+
+  // Results panel: hold opens the stats card and makes it clickable so the
+  // "Analyze replay" button can receive the click; clicking outside closes it.
+  const closeResultPanel = useCallback(() => {
+    if (!resultPanelRef.current) return;
+    resultPanelRef.current = false;
+    setResultPanel(false);
     setExpanded(false);
     setHolding(false);
     setHold(0);
+    setHover(false);
+    setReplayError(null);
     void api.setOverlayInteractive(false);
   }, []);
+
+  // Launcher requests the beatmap search panel (`open-search` event).
+  useEffect(() => {
+    let alive = true;
+    let off: (() => void) | null = null;
+    api
+      .onOpenSearch(() => {
+        if (alive) openSearch();
+      })
+      .then((fn) => {
+        if (alive) off = fn;
+        else fn();
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      off?.();
+    };
+  }, [openSearch]);
 
   // Backend-driven hover + hold gesture (Tauri mode) / mock events (browser preview).
   useEffect(() => {
@@ -141,15 +240,15 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
         if (!over) {
           setHolding(false);
           setHold(0);
-          // The map search panel stays open until the user clicks outside of it.
-          if (browserOpenRef.current) return;
+          // The search/analyzer panel stays open until the user clicks outside of it.
+          if (browserOpenRef.current || analyzerOpenRef.current) return;
           setExpanded(false);
         }
       }),
     );
     add(
       api.onIslandHold((e) => {
-        if (expandedRef.current || browserOpenRef.current) return;
+        if (expandedRef.current || browserOpenRef.current || analyzerOpenRef.current) return;
         if (e.phase === "start") {
           setHolding(true);
           setHold(0.001);
@@ -163,6 +262,11 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
           if (!activeRef.current && !resultModeRef.current) {
             // Menu / song select: open the map search panel inside the island.
             openSearch();
+          } else if (resultModeRef.current) {
+            // Results screen: make the stats card clickable (Analyze replay).
+            resultPanelRef.current = true;
+            setResultPanel(true);
+            void api.setOverlayInteractive(true);
           }
           if (resetTimer.current) window.clearTimeout(resetTimer.current);
           resetTimer.current = window.setTimeout(() => setHold(0), 520);
@@ -180,39 +284,77 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
     };
   }, [openSearch]);
 
-  // Entering edit mode, starting a play or landing on results closes the search.
+  // Entering edit mode or starting a play closes the search panel.
   // (The dev-only `?mockSearch` preview runs on a mock snapshot that is always playing.)
   useEffect(() => {
     if (mockSearch) return;
     if (browserOpen && (editMode || active || resultMode)) closeSearch();
   }, [browserOpen, editMode, active, resultMode, closeSearch, mockSearch]);
 
+  useEffect(() => {
+    if (mockAnalyzer) return;
+    if (analyzerOpen && (editMode || active)) closePanels();
+  }, [analyzerOpen, editMode, active, closePanels, mockAnalyzer]);
+
   // Leaving a play/result mode collapses a stale stats panel.
   useEffect(() => {
-    if (expanded && !browserOpen && !active && !resultMode) {
+    if (expanded && !panelOpen && !active && !resultMode) {
       setExpanded(false);
       setHold(0);
       setHolding(false);
     }
-  }, [expanded, browserOpen, active, resultMode]);
+  }, [expanded, panelOpen, active, resultMode]);
+
+  // The clickable results card closes when the mode changes, on Esc, or when
+  // editing starts. It also gives the input polling back to the island.
+  useEffect(() => {
+    if (resultPanel && (editMode || active || !resultMode)) closeResultPanel();
+  }, [resultPanel, editMode, active, resultMode, closeResultPanel]);
+
+  useEffect(() => {
+    if (!resultPanel) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeResultPanel();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [resultPanel, closeResultPanel]);
+
+  const onAnalyzeReplay = async () => {
+    if (analyzingReplay) return;
+    setAnalyzingReplay(true);
+    setReplayError(null);
+    try {
+      // The backend finds the newest replay for this beatmap and analyses it;
+      // the report then opens right inside this island panel.
+      await api.analyzeLatestReplay();
+      resultPanelRef.current = false;
+      setResultPanel(false);
+      openAnalyzerPanel();
+    } catch {
+      setReplayError(T.replayError);
+    } finally {
+      setAnalyzingReplay(false);
+    }
+  };
 
   // First launch without OAuth credentials: ask for the key and open the auth page.
   useEffect(() => {
-    if (!promptAuth || browserOpen || expanded || editMode || active || resultMode) return;
-    const osuReady = snapshot.connected || snapshot.demo || snapshot.gameState !== "offline";
+    if (!promptAuth || panelOpen || expanded || editMode || active || resultMode) return;
+    const osuReady = connected || demo || gameState !== "offline";
     if (!osuReady) return;
     onPromptAuthHandled?.();
     openSearch();
   }, [
     promptAuth,
-    browserOpen,
+    panelOpen,
     expanded,
     editMode,
     active,
     resultMode,
-    snapshot.connected,
-    snapshot.demo,
-    snapshot.gameState,
+    connected,
+    demo,
+    gameState,
     onPromptAuthHandled,
     openSearch,
   ]);
@@ -299,11 +441,11 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
       : demo
         ? T.demoHint
         : T.noMap;
-  const title = browserOpen ? T.searchTitle : defaultTitle;
-  const subtitle = browserOpen ? T.searchSub : defaultSubtitle;
+  const title = analyzerOpen ? T.analyzerTitle : browserOpen ? T.searchTitle : defaultTitle;
+  const subtitle = analyzerOpen ? T.analyzerSub : browserOpen ? T.searchSub : defaultSubtitle;
 
   const modsLabel =
-    !browserOpen && map && map.modsStr && map.modsStr !== "NM" ? map.modsStr : null;
+    !panelOpen && map && map.modsStr && map.modsStr !== "NM" ? map.modsStr : null;
 
   // Panel size comes from the editor ("Панель" sliders), clamped to the screen.
   const panelW = useLayout((s) => s.panelW);
@@ -312,7 +454,7 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
   const vh = typeof window !== "undefined" ? window.innerHeight : 1080;
   const panelWidth = Math.min(panelW, Math.max(560, vw - 32));
   const panelHeight = Math.min(panelH, Math.max(400, vh - 100));
-  const islandStyle = browserOpen
+  const islandStyle = panelOpen
     ? ({
         width: panelWidth,
         height: panelHeight,
@@ -323,8 +465,15 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
 
   return (
     <>
-      {browserOpen && (
-        <div className="imaps-scrim" aria-hidden="true" onPointerUp={closeSearch} />
+      {panelOpen && (
+        <div className="imaps-scrim" aria-hidden="true" onPointerUp={closePanels} />
+      )}
+      {resultPanel && expanded && !panelOpen && (
+        <div
+          className="imaps-scrim imaps-scrim--clear"
+          aria-hidden="true"
+          onPointerUp={closeResultPanel}
+        />
       )}
       <div className="island-dock">
         <div
@@ -332,7 +481,9 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
           className={[
             "island",
             expanded ? "island--expanded" : "",
-            browserOpen ? "island--browser" : "",
+            panelOpen ? "island--browser" : "",
+            analyzerOpen ? "island--analyzer" : "",
+            resultPanel ? "island--result" : "",
             hover ? "island--hover" : "",
             holding ? "island--holding" : "",
             active ? "island--playing" : "",
@@ -353,11 +504,11 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
         onPointerDown={(e) => {
           if (!IS_TAURI) {
             e.preventDefault();
-            if (!browserOpen) mockPointer.down(true);
+            if (!panelOpen) mockPointer.down(true);
           }
         }}
         onContextMenu={(e) => {
-          if (browserOpen) e.preventDefault();
+          if (panelOpen) e.preventDefault();
         }}
       >
         <div className="island__aura" aria-hidden="true" />
@@ -378,16 +529,16 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
             <div className="island__subtitle">
               <span className="island__subtitle-text">{subtitle}</span>
               {modsLabel && <span className="pill island__mods">{modsLabel}</span>}
-              {demo && !browserOpen && <span className="pill island__demo-pill">DEMO</span>}
+              {demo && !panelOpen && <span className="pill island__demo-pill">DEMO</span>}
             </div>
           </div>
-          {browserOpen ? (
+          {panelOpen ? (
             <button
               type="button"
               className="island__close"
               aria-label={T.closeSearchLabel}
               title={T.closeEsc}
-              onClick={closeSearch}
+              onClick={closePanels}
             >
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
                 <path d="M6 6l12 12M18 6 6 18" />
@@ -403,9 +554,24 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
           )}
         </div>
 
-        {browserOpen && <MapSearch onClose={closeSearch} />}
+        {browserOpen && <MapSearch onClose={closePanels} onOpenAnalyzer={openAnalyzerPanel} />}
 
-        {!browserOpen && (
+        {analyzerOpen && (
+          <div className="imaps an-ipanel">
+            <div className="an-ipanel__bar">
+              <button type="button" className="imaps__backbtn" onClick={backToSearch}>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M15 5l-7 7 7 7" />
+                </svg>
+                {T.backToSearch}
+              </button>
+              <span className="an-ipanel__hint">{T.analyzerSub}</span>
+            </div>
+            <AnalyzerBody variant="island" />
+          </div>
+        )}
+
+        {!panelOpen && (
           <div className="island__details" aria-hidden={!expanded}>
             <div className="island__stats">
               <div className="istat">
@@ -489,10 +655,32 @@ export function DynamicIsland({ promptAuth = false, onPromptAuthHandled }: Dynam
                       {map ? `${map.stars.toFixed(2)}★` : ""}
                     </span>
                   </div>
-                  <div className="iresult__badge">
-                    <i className="iresult__ring" aria-hidden="true" />
-                    +{fmtPp(result.pp)} pp
+                  <div className="iresult__actions">
+                    <div className="iresult__badge">
+                      <i className="iresult__ring" aria-hidden="true" />
+                      +{fmtPp(result.pp)} pp
+                    </div>
+                    <button
+                      type="button"
+                      className={`iresult__analyze ${analyzingReplay ? "is-busy" : ""}`}
+                      onClick={() => void onAnalyzeReplay()}
+                      disabled={analyzingReplay}
+                      title={T.analyzeReplayHint}
+                    >
+                      <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+                        <circle cx="12" cy="12" r="7.2" fill="none" stroke="currentColor" strokeWidth="2" />
+                        <circle cx="12" cy="12" r="2.4" fill="currentColor" />
+                        <path
+                          d="M12 2.2v2.6M12 19.2v2.6M2.2 12h2.6M19.2 12h2.6"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                      <span>{analyzingReplay ? T.analyzingReplay : T.analyzeReplay}</span>
+                    </button>
                   </div>
+                  {replayError && <div className="iresult__error">{replayError}</div>}
                 </div>
               ) : (
                 <div className="iprogress">

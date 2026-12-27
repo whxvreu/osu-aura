@@ -5,19 +5,24 @@ interface AppStore {
   snapshot: Snapshot;
   editMode: boolean;
   media: Record<string, MapMedia>;
+  /** Player avatar data URL, fetched separately from the snapshot. */
+  avatar: string | null;
   setSnapshot: (s: Snapshot) => void;
   setEditMode: (v: boolean) => void;
   setMedia: (m: MapMedia) => void;
+  setAvatar: (v: string | null) => void;
 }
 
 export const useApp = create<AppStore>((set) => ({
   snapshot: EMPTY_SNAPSHOT,
   editMode: false,
   media: {},
+  avatar: null,
   setSnapshot: (snapshot) => set({ snapshot }),
   setEditMode: (editMode) => set({ editMode }),
   setMedia: (m) =>
     set((s) => (s.media[m.key] === m ? s : { media: { ...s.media, [m.key]: m } })),
+  setAvatar: (avatar) => set((s) => (s.avatar === avatar ? s : { avatar })),
 }));
 
 export type WidgetId =
@@ -28,6 +33,7 @@ export type WidgetId =
   | "livepp"
   | "score"
   | "hiterror"
+  | "analyzer"
   | "progress"
   | "playerhp";
 
@@ -39,6 +45,7 @@ export const WIDGET_IDS: WidgetId[] = [
   "livepp",
   "score",
   "hiterror",
+  "analyzer",
   "progress",
   "playerhp",
 ];
@@ -62,6 +69,7 @@ export const WIDGET_SIZES: Record<WidgetId, Size> = {
   livepp: { w: 176, h: 54 },
   score: { w: 308, h: 148 },
   hiterror: { w: 308, h: 148 },
+  analyzer: { w: 348, h: 188 },
   playerhp: { w: 308, h: 148 },
   progress: { w: 440, h: 112 },
 };
@@ -75,6 +83,7 @@ export const WIDGET_MIN_SIZES: Record<WidgetId, Size> = {
   livepp: { w: 150, h: 46 },
   score: { w: 176, h: 104 },
   hiterror: { w: 176, h: 104 },
+  analyzer: { w: 240, h: 140 },
   playerhp: { w: 176, h: 104 },
   progress: { w: 236, h: 84 },
 };
@@ -94,6 +103,7 @@ export const WIDGET_META: WidgetMeta[] = [
   { id: "livepp", title: "Live PP", desc: "Компактный PP на лету во время игры", glyph: "pp" },
   { id: "score", title: "Score", desc: "Счёт, точность, комбо, грейд", glyph: "№" },
   { id: "hiterror", title: "Hit Error · UR", desc: "График ошибок попаданий и UR", glyph: "±" },
+  { id: "analyzer", title: "Analyzer", desc: "Разбор ошибок по нотам и совет по области планшета", glyph: "⌖" },
   { id: "playerhp", title: "Player HP", desc: "Аватар, ник и полоса здоровья", glyph: "♥" },
   { id: "progress", title: "Map Progress", desc: "Карта, звёзды, BPM, время и хиты", glyph: "▸" },
 ];
@@ -134,6 +144,7 @@ export function defaultLayout(w: number, h: number): Record<WidgetId, Rect> {
     playerhp: { x: leftX, y: Math.max(m, baseY) },
     combo: { x: w - m - 148, y: Math.max(m, topY) },
     hiterror: { x: rightX, y: Math.max(m, midY) },
+    analyzer: { x: leftX + 2 * (small + gap), y: Math.max(m, topY) },
     score: { x: rightX, y: Math.max(m, baseY) },
     progress: {
       x: Math.round((w - WIDGET_SIZES.progress.w) / 2),

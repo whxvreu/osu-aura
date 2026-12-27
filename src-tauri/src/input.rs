@@ -24,6 +24,8 @@ pub struct IslandController {
     hover: AtomicBool,
     hold_ms: AtomicU64,
     interactive: AtomicBool,
+    /// Overlay explicitly shown from the launcher (stays visible on the desktop).
+    pinned: AtomicBool,
 }
 
 impl IslandController {
@@ -34,6 +36,7 @@ impl IslandController {
             hover: AtomicBool::new(false),
             hold_ms: AtomicU64::new(700),
             interactive: AtomicBool::new(false),
+            pinned: AtomicBool::new(false),
         })
     }
 
@@ -53,6 +56,18 @@ impl IslandController {
 
     pub fn set_interactive(&self, on: bool) {
         self.interactive.store(on, Ordering::Relaxed);
+    }
+
+    pub fn is_interactive(&self) -> bool {
+        self.interactive.load(Ordering::Relaxed)
+    }
+
+    pub fn set_pinned(&self, on: bool) {
+        self.pinned.store(on, Ordering::Relaxed);
+    }
+
+    pub fn is_pinned(&self) -> bool {
+        self.pinned.load(Ordering::Relaxed)
     }
 }
 
@@ -81,8 +96,8 @@ pub fn spawn_overlay_visibility(app: AppHandle) {
                 use windows_sys::Win32::UI::WindowsAndMessaging::{
                     GetForegroundWindow, GetWindowThreadProcessId,
                 };
-                let self_pid = std::process::id();
                 let mut last: Option<bool> = None;
+                let mut hide_since: Option<Instant> = None;
                 loop {
                     std::thread::sleep(Duration::from_millis(110));
                     let osu_pid = crate::osu::process::find_pid("osu!.exe");
@@ -100,19 +115,52 @@ pub fn spawn_overlay_visibility(app: AppHandle) {
                         .try_state::<crate::hub::AppState>()
                         .map(|s| s.edit_mode.load(Ordering::Relaxed))
                         .unwrap_or(false);
-                    let visible = match osu_pid {
-                        Some(op) => edit || fg_pid == op || fg_pid == self_pid,
-                        None => true,
+                    let interactive = app
+                        .try_state::<crate::hub::AppState>()
+                        .map(|s| s.input.is_interactive())
+                        .unwrap_or(false);
+                    let pinned = app
+                        .try_state::<crate::hub::AppState>()
+                        .map(|s| s.input.is_pinned())
+                        .unwrap_or(false);
+                    let launcher_focused = app
+                        .get_webview_window("launcher")
+                        .map(|w| w.is_focused().unwrap_or(false))
+                        .unwrap_or(false);
+                    let visible = if edit || interactive || pinned {
+                        true
+                    } else {
+                        match osu_pid {
+                            Some(op) => fg_pid == op,
+                            None => !launcher_focused,
+                        }
                     };
-                    if last != Some(visible) {
-                        if let Some(w) = app.get_webview_window("overlay") {
-                            if visible {
+                    if visible {
+                        hide_since = None;
+                        if last != Some(true) {
+                            if let Some(w) = app.get_webview_window("overlay") {
                                 let _ = w.show();
-                            } else {
+                            }
+                            last = Some(true);
+                        }
+                    } else if last != Some(false) {
+                        let now = Instant::now();
+                        // Hysteresis: a short focus blip (dialog, alt-tab, startup)
+                        // must not hide the overlay and make it blink.
+                        let ready_to_hide = match hide_since {
+                            None => {
+                                hide_since = Some(now);
+                                last.is_none()
+                            }
+                            Some(t) => now.duration_since(t) >= Duration::from_millis(450),
+                        };
+                        if ready_to_hide {
+                            if let Some(w) = app.get_webview_window("overlay") {
                                 let _ = w.hide();
                             }
+                            last = Some(false);
+                            hide_since = None;
                         }
-                        last = Some(visible);
                     }
                 }
             })

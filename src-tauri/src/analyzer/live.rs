@@ -1,0 +1,1202 @@
+use super::beatmap::{self, HitObject, ParsedMap};
+use super::history::{HistoryEntry, MIN_NOTES_TO_ARCHIVE};
+use super::{cursor, tablet};
+use crate::hub::AppState;
+use crate::model::{
+    Analyzer, AnalyzerNote, AnalyzerReport, DetectResult, TabletAdvice, TabletAreaPrefs,
+};
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager, State};
+
+/// Cached aggregate tablet advice (all sessions + current live + replay view).
+pub struct AdviceCache {
+    pub at: Instant,
+    pub advice: TabletAdvice,
+}
+
+impl Default for AdviceCache {
+    fn default() -> Self {
+        let at = Instant::now()
+            .checked_sub(Duration::from_secs(120))
+            .unwrap_or_else(Instant::now);
+        AdviceCache {
+            at,
+            advice: TabletAdvice::default(),
+        }
+    }
+}
+
+pub struct Feed<'a> {
+    pub playing: bool,
+    pub play_time: i32,
+    /// Judgement/audio clock (falls back to play_time if unavailable).
+    pub audio_time: Option<i32>,
+    pub retries: i32,
+    pub mods: u32,
+    pub folder: &'a str,
+    pub osu_file: &'a str,
+    pub map_md5: &'a str,
+    pub map_title: &'a str,
+    pub songs_dir: &'a Path,
+    pub hit_errors: &'a [i32],
+    pub now: Instant,
+    pub pid: u32,
+}
+
+pub struct AnalyzerSession {
+    sig: String,
+    map_title: String,
+    map_md5: String,
+    map: Option<ParsedMap>,
+    map_cache: HashMap<String, ParsedMap>,
+    next_index: usize,
+    prev_errors_len: usize,
+    last_play_time: i32,
+    /// Last judgement-clock value used for object matching (audio clock).
+    last_clock: i32,
+    retries: i32,
+    active: bool,
+    /// Set when a new map/attempt started (used to clear the replay view).
+    began: bool,
+    /// Already copied into the persistent history (or dismissed as too short).
+    archived: bool,
+    notes: Vec<AnalyzerNote>,
+    /// Centre and real time of the last resolved object (hit or miss).
+    last_obj: Option<(f32, f32, f64)>,
+    prev_press_instant: Option<Instant>,
+    /// Last seen hit_errors length, kept even while idle (for reset).
+    seen_errors_len: usize,
+}
+
+impl Default for AnalyzerSession {
+    fn default() -> Self {
+        AnalyzerSession {
+            sig: String::new(),
+            map_title: String::new(),
+            map_md5: String::new(),
+            map: None,
+            map_cache: HashMap::new(),
+            next_index: 0,
+            prev_errors_len: 0,
+            last_play_time: 0,
+            last_clock: 0,
+            retries: i32::MIN,
+            active: false,
+            began: false,
+            archived: false,
+            notes: Vec::new(),
+            last_obj: None,
+            prev_press_instant: None,
+            seen_errors_len: 0,
+        }
+    }
+}
+
+fn pct(mut v: Vec<f32>, q: f32) -> f32 {
+    if v.is_empty() {
+        return 0.0;
+    }
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let i = ((v.len() - 1) as f32 * q.clamp(0.0, 1.0)).round() as usize;
+    v[i.min(v.len() - 1)]
+}
+
+fn round2(v: f32) -> f32 {
+    (v * 100.0).round() / 100.0
+}
+
+fn round3(v: f32) -> f32 {
+    (v * 1000.0).round() / 1000.0
+}
+
+/// Builds the summary shown in the overlay and the report window.
+pub fn summarize(
+    notes: &[AnalyzerNote],
+    active: bool,
+    map_name: &str,
+    area: Option<&TabletAreaPrefs>,
+) -> Analyzer {
+    let hits: Vec<&AnalyzerNote> = notes.iter().filter(|n| n.verdict != "miss").collect();
+    let timed: Vec<f32> = hits.iter().filter_map(|n| n.timing_ms).collect();
+    let timing_mean = if timed.is_empty() {
+        0.0
+    } else {
+        timed.iter().sum::<f32>() / timed.len() as f32
+    };
+    let timing_sigma = if timed.is_empty() {
+        0.0
+    } else {
+        let var = timed
+            .iter()
+            .map(|&t| (t - timing_mean) * (t - timing_mean))
+            .sum::<f32>()
+            / timed.len() as f32;
+        var.sqrt()
+    };
+    let ur = timing_sigma * 10.0;
+    let aims: Vec<f32> = hits.iter().filter_map(|n| n.aim_r).collect();
+    let aim_mean = if aims.is_empty() {
+        0.0
+    } else {
+        aims.iter().sum::<f32>() / aims.len() as f32
+    };
+    let aim_p90 = pct(aims.clone(), 0.90);
+    let late_share = if timed.is_empty() {
+        0.0
+    } else {
+        timed.iter().filter(|&&t| t > 8.0).count() as f32 / timed.len() as f32
+    };
+    let early_share = if timed.is_empty() {
+        0.0
+    } else {
+        timed.iter().filter(|&&t| t < -8.0).count() as f32 / timed.len() as f32
+    };
+    let edge_share = if aims.is_empty() {
+        0.0
+    } else {
+        aims.iter().filter(|&&r| r > 0.85).count() as f32 / aims.len() as f32
+    };
+    let advice = tablet::advise(notes, area);
+    let recent: Vec<AnalyzerNote> = notes.iter().rev().take(12).rev().cloned().collect();
+    Analyzer {
+        source: "live".into(),
+        active,
+        map_name: map_name.to_string(),
+        player: String::new(),
+        mods: String::new(),
+        score: 0,
+        accuracy: 0.0,
+        replay_file: String::new(),
+        win300: 32.0,
+        win100: 76.0,
+        win50: 120.0,
+        notes: notes.len() as u32,
+        hits: hits.len() as u32,
+        misses: (notes.len() - hits.len()) as u32,
+        timing_mean: round2(timing_mean),
+        timing_sigma: round2(timing_sigma),
+        ur: round2(ur),
+        aim_mean_r: round3(aim_mean),
+        aim_p90_r: round3(aim_p90),
+        late_share: round3(late_share),
+        early_share: round3(early_share),
+        edge_share: round3(edge_share),
+        speed_pressure: advice.speed_pressure,
+        precision_pressure: advice.precision_pressure,
+        last: notes.last().cloned(),
+        recent,
+        advice,
+    }
+}
+
+fn instant_before(now: Instant, play_time: i32, event_time: f64) -> Instant {
+    let back = (play_time as f64 - event_time).max(0.0);
+    now.checked_sub(Duration::from_secs_f64(back / 1000.0))
+        .unwrap_or(now)
+}
+
+/// The clock hit errors and beatmap object times are expressed in.
+fn clock_of(f: &Feed) -> i32 {
+    f.audio_time.unwrap_or(f.play_time)
+}
+
+fn peak_speed_between(from: Instant, to: Instant, rect: &cursor::ClientRect) -> Option<f32> {
+    let samples = cursor::between(from, to);
+    if samples.len() < 2 {
+        return None;
+    }
+    let mut peak = 0.0f32;
+    let mut prev = samples[0];
+    let mut prev_osu = cursor::to_osu(prev, rect);
+    for s in &samples[1..] {
+        let dt = s.t.duration_since(prev.t).as_secs_f32();
+        let cur_osu = cursor::to_osu(*s, rect);
+        if dt >= 0.001 {
+            let dx = cur_osu.0 - prev_osu.0;
+            let dy = cur_osu.1 - prev_osu.1;
+            let v = (dx * dx + dy * dy).sqrt() / dt;
+            if v.is_finite() && v > peak && v < 30_000.0 {
+                peak = v;
+            }
+        }
+        prev = *s;
+        prev_osu = cur_osu;
+    }
+    if peak > 50.0 {
+        Some((peak * 10.0).round() / 10.0)
+    } else {
+        None
+    }
+}
+
+impl AnalyzerSession {
+    fn begin(&mut self, f: &Feed, sig: &str) {
+        self.sig = sig.to_string();
+        self.map_title = f.map_title.to_string();
+        self.map_md5 = f.map_md5.to_ascii_lowercase();
+        self.began = true;
+        self.archived = false;
+        let cache_key = format!("{}|{}|{}", f.folder, f.osu_file, f.mods);
+        if !self.map_cache.contains_key(&cache_key) {
+            let path = f.songs_dir.join(f.folder).join(f.osu_file);
+            if let Some(parsed) = beatmap::parse(&path, f.mods) {
+                if self.map_cache.len() > 24 {
+                    self.map_cache.clear();
+                }
+                self.map_cache.insert(cache_key.clone(), parsed);
+            }
+        }
+        self.map = self.map_cache.get(&cache_key).cloned();
+        self.notes.clear();
+        self.last_obj = None;
+        self.prev_press_instant = None;
+        self.prev_errors_len = f.hit_errors.len();
+        self.seen_errors_len = f.hit_errors.len();
+        self.last_play_time = f.play_time;
+        self.last_clock = clock_of(f);
+        self.retries = f.retries;
+        self.active = true;
+        self.next_index = 0;
+        if let Some(m) = &self.map {
+            let cutoff = self.last_clock as f64 - m.win50 as f64 - 80.0;
+            self.next_index = m.objects.partition_point(|o| o.time_ms < cutoff);
+        }
+    }
+
+    fn reset_notes(&mut self) {
+        self.notes.clear();
+        self.last_obj = None;
+        self.prev_press_instant = None;
+        self.archived = false;
+        self.prev_errors_len = self.seen_errors_len;
+        self.next_index = 0;
+        if let Some(m) = &self.map {
+            let cutoff = self.last_clock as f64;
+            self.next_index = m.objects.partition_point(|o| o.time_ms < cutoff);
+        }
+    }
+
+    fn record_miss(&mut self, obj: &HitObject, f: &Feed, rect: Option<&cursor::ClientRect>) {
+        let when = instant_before(f.now, clock_of(f), obj.time_ms);
+        let cursor_pos = rect.and_then(|r| cursor::osu_at(when, r, 60));
+        let aim_px = cursor_pos
+            .map(|(cx, cy)| ((cx - obj.x) * (cx - obj.x) + (cy - obj.y) * (cy - obj.y)).sqrt());
+        let aim_r = aim_px.map(|d| d / obj.radius.max(1.0));
+        let (aim_dx, aim_dy) = cursor_pos
+            .map(|(cx, cy)| (round2(cx - obj.x), round2(cy - obj.y)))
+            .map_or((None, None), |(x, y)| (Some(x), Some(y)));
+        let reason = match aim_px {
+            Some(d) if d > obj.radius * 1.10 => "not_reached",
+            Some(_) => "timing",
+            None => "unknown",
+        };
+        let (jump_dist, jump_time) = match self.last_obj {
+            Some((px, py, pt)) => {
+                let d = ((obj.x - px).powi(2) + (obj.y - py).powi(2)).sqrt();
+                (round2(d), round2((obj.time_ms - pt).max(0.0) as f32))
+            }
+            None => (0.0, 0.0),
+        };
+        let note = AnalyzerNote {
+            index: self.notes.len() as u32,
+            time_ms: (obj.time_ms * 10.0).round() / 10.0,
+            kind: obj.kind.as_str().to_string(),
+            x: round2(obj.x),
+            y: round2(obj.y),
+            timing_ms: None,
+            aim_px: aim_px.map(round2),
+            aim_r: aim_r.map(round3),
+            aim_dx,
+            aim_dy,
+            jump_dist,
+            jump_time,
+            peak_speed: None,
+            verdict: "miss".into(),
+            reason: reason.into(),
+        };
+        self.notes.push(note);
+        self.last_obj = Some((obj.x, obj.y, obj.time_ms));
+        self.prev_press_instant = Some(when);
+    }
+
+    fn record_hit(
+        &mut self,
+        map: &ParsedMap,
+        obj: &HitObject,
+        err: f32,
+        f: &Feed,
+        rect: Option<&cursor::ClientRect>,
+    ) {
+        let press_time = obj.time_ms + err as f64;
+        let press_instant = instant_before(f.now, clock_of(f), press_time);
+        let cursor_pos = rect.and_then(|r| cursor::osu_at(press_instant, r, 45));
+        let aim_px = cursor_pos
+            .map(|(cx, cy)| ((cx - obj.x) * (cx - obj.x) + (cy - obj.y) * (cy - obj.y)).sqrt());
+        let aim_r = aim_px.map(|d| d / obj.radius.max(1.0));
+        let (aim_dx, aim_dy) = cursor_pos
+            .map(|(cx, cy)| (round2(cx - obj.x), round2(cy - obj.y)))
+            .map_or((None, None), |(x, y)| (Some(x), Some(y)));
+        let peak_speed = match (self.prev_press_instant, rect) {
+            (Some(prev), Some(r)) if press_instant > prev => {
+                peak_speed_between(prev, press_instant, r)
+            }
+            _ => None,
+        };
+        let (jump_dist, jump_time) = match self.last_obj {
+            Some((px, py, pt)) => {
+                let d = ((obj.x - px).powi(2) + (obj.y - py).powi(2)).sqrt();
+                (round2(d), round2((obj.time_ms - pt).max(0.0) as f32))
+            }
+            None => (0.0, 0.0),
+        };
+        let abs = err.abs();
+        let verdict = if abs <= map.win300 {
+            "300"
+        } else if abs <= map.win100 {
+            "100"
+        } else {
+            "50"
+        };
+        let reason = if aim_r.map(|r| r > 0.85).unwrap_or(false) {
+            "edge"
+        } else if err > 8.0 {
+            "late"
+        } else if err < -8.0 {
+            "early"
+        } else {
+            ""
+        };
+        let note = AnalyzerNote {
+            index: self.notes.len() as u32,
+            time_ms: (obj.time_ms * 10.0).round() / 10.0,
+            kind: obj.kind.as_str().to_string(),
+            x: round2(obj.x),
+            y: round2(obj.y),
+            timing_ms: Some((err * 10.0).round() / 10.0),
+            aim_px: aim_px.map(round2),
+            aim_r: aim_r.map(round3),
+            aim_dx,
+            aim_dy,
+            jump_dist,
+            jump_time,
+            peak_speed,
+            verdict: verdict.into(),
+            reason: reason.into(),
+        };
+        self.notes.push(note);
+        self.last_obj = Some((obj.x, obj.y, obj.time_ms));
+        self.prev_press_instant = Some(press_instant);
+    }
+
+    fn will_restart(&self, f: &Feed) -> bool {
+        let sig = format!("{}|{}|{}", f.folder, f.osu_file, f.mods);
+        self.sig != sig
+            || f.retries != self.retries
+            || (self.last_play_time > 0 && f.play_time + 1200 < self.last_play_time)
+            || f.hit_errors.len() < self.prev_errors_len
+    }
+
+    fn handle(&mut self, f: &Feed) {
+        let sig = format!("{}|{}|{}", f.folder, f.osu_file, f.mods);
+        let errors_len = f.hit_errors.len();
+        if self.will_restart(f) {
+            self.begin(f, &sig);
+        }
+        self.seen_errors_len = errors_len;
+        if self.last_play_time <= 0 {
+            self.last_play_time = f.play_time;
+        }
+
+        let clock_now = clock_of(f);
+        let Some(map) = self.map.take() else {
+            self.last_play_time = f.play_time;
+            self.last_clock = clock_now;
+            self.prev_errors_len = errors_len;
+            return;
+        };
+        let rect = cursor::client_rect(f.pid);
+        let rect_ref = rect.as_ref();
+        let lo_base = self.last_clock as f64;
+        let hi_base = clock_now as f64;
+        let start = self.prev_errors_len.min(errors_len);
+        let new_errors: Vec<i32> = f.hit_errors[start..].to_vec();
+
+        for e in new_errors {
+            let e_f = e as f64;
+            // A hit was pressed shortly before this tick; the object time is
+            // press_time - hit_error, with press_time within one tick window.
+            let lo = lo_base - e_f - 15.0;
+            let hi = hi_base - e_f + 15.0;
+            let mut idx = self.next_index;
+            while idx < map.objects.len() && map.objects[idx].time_ms < lo {
+                let obj = map.objects[idx].clone();
+                self.record_miss(&obj, f, rect_ref);
+                idx += 1;
+            }
+            self.next_index = idx;
+            if idx < map.objects.len() && map.objects[idx].time_ms <= hi {
+                let obj = map.objects[idx].clone();
+                self.record_hit(&map, &obj, e as f32, f, rect_ref);
+                self.next_index = idx + 1;
+            }
+        }
+
+        // Objects whose 50-window is clearly over and that never got a hit
+        // error were missed.
+        let cutoff = hi_base - map.win50 as f64 - 70.0;
+        while self.next_index < map.objects.len() && map.objects[self.next_index].time_ms < cutoff
+        {
+            let obj = map.objects[self.next_index].clone();
+            self.record_miss(&obj, f, rect_ref);
+            self.next_index += 1;
+        }
+
+        self.map = Some(map);
+        self.prev_errors_len = errors_len;
+        self.last_play_time = f.play_time;
+        self.last_clock = clock_now;
+    }
+
+    pub fn summary(&self, area: Option<&TabletAreaPrefs>) -> Analyzer {
+        let mut a = summarize(&self.notes, self.active, &self.map_title, area);
+        a.source = "live".into();
+        if let Some(m) = &self.map {
+            a.win300 = (m.win300 * 10.0).round() / 10.0;
+            a.win100 = (m.win100 * 10.0).round() / 10.0;
+            a.win50 = (m.win50 * 10.0).round() / 10.0;
+        }
+        a
+    }
+
+    pub fn map_md5(&self) -> &str {
+        &self.map_md5
+    }
+
+    pub fn report(&self, area: Option<&TabletAreaPrefs>) -> AnalyzerReport {
+        AnalyzerReport {
+            summary: self.summary(area),
+            notes: self.notes.clone(),
+        }
+    }
+}
+
+fn prefs_area(state: &AppState) -> Option<TabletAreaPrefs> {
+    state
+        .prefs
+        .lock()
+        .ok()
+        .and_then(|p| p.tablet_area.clone())
+        .filter(|a| a.valid())
+}
+
+// ------------------------------------------------------- history & advice
+
+fn invalidate_advice(state: &AppState) {
+    if let Ok(mut c) = state.advice_cache.lock() {
+        c.at = Instant::now()
+            .checked_sub(Duration::from_secs(120))
+            .unwrap_or_else(Instant::now);
+    }
+}
+
+/// Copies the current live session into the persistent history once.
+fn archive_session(state: &AppState, sess: &mut AnalyzerSession) {
+    if sess.notes.is_empty() || sess.archived {
+        return;
+    }
+    if sess.notes.len() >= MIN_NOTES_TO_ARCHIVE {
+        let summary = sess.summary(None);
+        let notes = sess.notes.clone();
+        if let Ok(mut hist) = state.history.lock() {
+            hist.push(summary, notes);
+            hist.save(&state.history_path);
+        }
+        invalidate_advice(state);
+    }
+    sess.archived = true;
+}
+
+/// Computes the tablet advice from every analysed cursor session:
+/// archived history + current live session (if not archived yet) + replay view.
+fn build_advice<'a>(
+    state: &'a AppState,
+    sess: &'a AnalyzerSession,
+    area: Option<&TabletAreaPrefs>,
+    replay_override: Option<&'a [AnalyzerNote]>,
+) -> TabletAdvice {
+    let hist = state
+        .history
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let rv_guard = if replay_override.is_none() {
+        Some(
+            state
+                .replay_view
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()),
+        )
+    } else {
+        None
+    };
+    let mut refs: Vec<&AnalyzerNote> = Vec::new();
+    let mut sessions = 0u32;
+    for rec in &hist.sessions {
+        if rec.notes.is_empty() {
+            continue;
+        }
+        sessions += 1;
+        refs.extend(rec.notes.iter());
+    }
+    if !sess.notes.is_empty() && !sess.archived {
+        sessions += 1;
+        refs.extend(sess.notes.iter());
+    }
+    if let Some(extra) = replay_override {
+        if !extra.is_empty() {
+            sessions += 1;
+            refs.extend(extra.iter());
+        }
+    } else if let Some(guard) = &rv_guard {
+        if let Some(rep) = guard.as_ref() {
+            if !rep.notes.is_empty() {
+                sessions += 1;
+                refs.extend(rep.notes.iter());
+            }
+        }
+    }
+    let mut adv = tablet::advise_refs(&refs, area);
+    adv.sessions = sessions;
+    adv
+}
+
+fn advice_fresh(
+    state: &AppState,
+    sess: &AnalyzerSession,
+    area: Option<&TabletAreaPrefs>,
+    replay_override: Option<&[AnalyzerNote]>,
+) -> TabletAdvice {
+    let adv = build_advice(state, sess, area, replay_override);
+    if let Ok(mut c) = state.advice_cache.lock() {
+        c.at = Instant::now();
+        c.advice = adv.clone();
+    }
+    adv
+}
+
+fn advice_cached(
+    state: &AppState,
+    sess: &AnalyzerSession,
+    area: Option<&TabletAreaPrefs>,
+    max_age_ms: u64,
+) -> TabletAdvice {
+    if let Ok(c) = state.advice_cache.lock() {
+        if c.at.elapsed().as_millis() as u64 <= max_age_ms {
+            return c.advice.clone();
+        }
+    }
+    advice_fresh(state, sess, area, None)
+}
+
+fn apply_advice(a: &mut Analyzer, adv: &TabletAdvice) {
+    a.advice = adv.clone();
+    a.speed_pressure = adv.speed_pressure;
+    a.precision_pressure = adv.precision_pressure;
+}
+
+/// Feeds a gameplay tick into the analyzer session and returns the live summary.
+pub fn feed(state: &AppState, f: &Feed) -> Analyzer {
+    let area = prefs_area(state);
+    let mut sess = state
+        .analyzer
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    if !f.playing {
+        if sess.active {
+            sess.active = false;
+            archive_session(state, &mut sess);
+        }
+        let mut out = sess.summary(area.as_ref());
+        let adv = advice_cached(state, &sess, area.as_ref(), 900);
+        apply_advice(&mut out, &adv);
+        return out;
+    }
+    if sess.will_restart(f) {
+        // Keep the previous map/attempt as its own history entry.
+        archive_session(state, &mut sess);
+    }
+    sess.handle(f);
+    if sess.began {
+        sess.began = false;
+        // A new live attempt takes precedence over a previously opened replay.
+        if let Ok(mut rv) = state.replay_view.lock() {
+            *rv = None;
+        }
+        invalidate_advice(state);
+    }
+    let mut out = sess.summary(area.as_ref());
+    let adv = advice_cached(state, &sess, area.as_ref(), 600);
+    apply_advice(&mut out, &adv);
+    out
+}
+
+/// Called while not in gameplay: archives the finished session and keeps its
+/// numbers for the report.
+pub fn idle(state: &AppState) -> Analyzer {
+    let area = prefs_area(state);
+    let mut sess = state
+        .analyzer
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    if sess.active {
+        sess.active = false;
+        archive_session(state, &mut sess);
+    }
+    let mut out = sess.summary(area.as_ref());
+    let adv = advice_cached(state, &sess, area.as_ref(), 900);
+    apply_advice(&mut out, &adv);
+    out
+}
+
+pub fn current_summary(state: &AppState) -> Analyzer {
+    let area = prefs_area(state);
+    let sess = state
+        .analyzer
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let mut out = sess.summary(area.as_ref());
+    let adv = advice_fresh(state, &sess, area.as_ref(), None);
+    apply_advice(&mut out, &adv);
+    out
+}
+
+/// Synthetic per-note records for the launcher's demo mode.
+fn demo_notes(tick: u64) -> Vec<AnalyzerNote> {
+    let phase = (tick % 360) as f32 / 360.0 * std::f32::consts::TAU;
+    let mut notes = Vec::with_capacity(48);
+    for i in 0..48u32 {
+        let f = i as f32;
+        let timing = (phase + f * 0.55).sin() * 11.0 + 2.0;
+        let aim_r = 0.22 + 0.16 * ((phase * 0.7 + f * 0.9).sin() * 0.5 + 0.5);
+        let miss = i % 17 == 5;
+        let verdict = if miss {
+            "miss"
+        } else if timing.abs() <= 20.0 {
+            "300"
+        } else if timing.abs() <= 60.0 {
+            "100"
+        } else {
+            "50"
+        };
+        notes.push(AnalyzerNote {
+            index: i,
+            time_ms: (60.0 + f * 0.42) as f64,
+            kind: if i % 3 == 0 { "slider" } else { "circle" }.into(),
+            x: round2(100.0 + (f * 70.0) % 320.0),
+            y: round2(80.0 + (f * 41.0) % 220.0),
+            timing_ms: if miss {
+                None
+            } else {
+                Some((timing * 10.0).round() / 10.0)
+            },
+            aim_px: if miss {
+                None
+            } else {
+                Some(round2(aim_r * 28.0))
+            },
+            aim_r: if miss { None } else { Some(round3(aim_r)) },
+            aim_dx: if miss {
+                None
+            } else {
+                Some(round2(aim_r * 26.0 * (f * 0.73).cos()))
+            },
+            aim_dy: if miss {
+                None
+            } else {
+                Some(round2(aim_r * 26.0 * (f * 0.73).sin()))
+            },
+            jump_dist: round2(40.0 + (f * 37.0) % 180.0),
+            jump_time: round2(140.0 + (f * 53.0) % 240.0),
+            peak_speed: if miss {
+                None
+            } else {
+                Some(round2(1400.0 + (f * 131.0) % 900.0))
+            },
+            verdict: verdict.into(),
+            reason: if miss {
+                if i % 2 == 0 { "not_reached" } else { "timing" }.into()
+            } else if aim_r > 0.85 {
+                "edge".into()
+            } else if timing > 8.0 {
+                "late".into()
+            } else if timing < -8.0 {
+                "early".into()
+            } else {
+                "".into()
+            },
+        });
+    }
+    notes
+}
+
+fn demo_area() -> TabletAreaPrefs {
+    TabletAreaPrefs {
+        width: 85.0,
+        height: 53.0,
+        source: "manual".into(),
+    }
+}
+
+fn demo_tick() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| (d.as_millis() / 33) as u64)
+        .unwrap_or(0)
+}
+
+fn demo_summary(area: Option<&TabletAreaPrefs>, tick: u64) -> Analyzer {
+    let notes = demo_notes(tick);
+    let mut a = summarize(&notes, true, "Demo map", Some(area.unwrap_or(&demo_area())));
+    a.source = "demo".into();
+    a.win300 = 32.0;
+    a.win100 = 76.0;
+    a.win50 = 120.0;
+    a.advice.sessions = 1;
+    a
+}
+
+/// Demo summary that respects the configured tablet area.
+pub fn demo_for(state: &AppState, tick: u64) -> Analyzer {
+    let area = prefs_area(state);
+    demo_summary(area.as_ref(), tick)
+}
+
+// ----------------------------------------------------------------- commands
+
+#[tauri::command]
+pub fn analyzer_report(state: State<'_, AppState>) -> AnalyzerReport {
+    let area = prefs_area(&state);
+    if state.demo_mode.load(std::sync::atomic::Ordering::Relaxed) {
+        let notes = demo_notes(demo_tick());
+        let area = area.unwrap_or_else(demo_area);
+        return AnalyzerReport {
+            summary: summarize(&notes, true, "Demo map", Some(&area)),
+            notes,
+        };
+    }
+    let sess = state
+        .analyzer
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let replay = state
+        .replay_view
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
+    if let Some(mut rep) = replay {
+        let adv = advice_fresh(&state, &sess, area.as_ref(), Some(&rep.notes));
+        apply_advice(&mut rep.summary, &adv);
+        return rep;
+    }
+    let adv = advice_fresh(&state, &sess, area.as_ref(), None);
+    let mut rep = sess.report(area.as_ref());
+    apply_advice(&mut rep.summary, &adv);
+    rep
+}
+
+#[tauri::command]
+pub fn analyzer_reset(state: State<'_, AppState>) -> Analyzer {
+    if let Ok(mut rv) = state.replay_view.lock() {
+        *rv = None;
+    }
+    if state.demo_mode.load(std::sync::atomic::Ordering::Relaxed) {
+        return demo_for(&state, demo_tick());
+    }
+    let area = prefs_area(&state);
+    let mut sess = state
+        .analyzer
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    archive_session(&state, &mut sess);
+    sess.reset_notes();
+    invalidate_advice(&state);
+    let adv = advice_fresh(&state, &sess, area.as_ref(), None);
+    let mut out = sess.summary(area.as_ref());
+    apply_advice(&mut out, &adv);
+    out
+}
+
+/// Archived per-map sessions, newest first.
+#[tauri::command]
+pub fn analyzer_history(state: State<'_, AppState>) -> Vec<HistoryEntry> {
+    state
+        .history
+        .lock()
+        .map(|h| h.entries())
+        .unwrap_or_default()
+}
+
+/// Full report (summary + notes) of one archived session.
+#[tauri::command]
+pub fn analyzer_history_get(state: State<'_, AppState>, id: u64) -> Option<AnalyzerReport> {
+    let area = prefs_area(&state);
+    let sess = state
+        .analyzer
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let rec = state.history.lock().ok()?.get(id)?.clone();
+    let adv = advice_fresh(&state, &sess, area.as_ref(), None);
+    let mut summary = rec.summary;
+    apply_advice(&mut summary, &adv);
+    Some(AnalyzerReport {
+        summary,
+        notes: rec.notes,
+    })
+}
+
+#[tauri::command]
+pub fn set_tablet_area(
+    state: State<'_, AppState>,
+    width: Option<f32>,
+    height: Option<f32>,
+) -> Result<Analyzer, String> {
+    {
+        let mut prefs = state.prefs.lock().map_err(|_| "prefs".to_string())?;
+        match (width, height) {
+            (Some(w), Some(h)) => {
+                let area = TabletAreaPrefs {
+                    width: w,
+                    height: h,
+                    source: "manual".into(),
+                };
+                if !area.valid() {
+                    return Err("invalid_area".into());
+                }
+                prefs.tablet_area = Some(area);
+            }
+            _ => {
+                prefs.tablet_area = None;
+            }
+        }
+    }
+    state.save_prefs();
+    if state.demo_mode.load(std::sync::atomic::Ordering::Relaxed) {
+        return Ok(demo_for(&state, demo_tick()));
+    }
+    Ok(current_summary(&state))
+}
+
+/// Leaves the replay view and returns to the live session report.
+#[tauri::command]
+pub fn analyzer_use_live(state: State<'_, AppState>) -> Analyzer {
+    if let Ok(mut rv) = state.replay_view.lock() {
+        *rv = None;
+    }
+    invalidate_advice(&state);
+    if state.demo_mode.load(std::sync::atomic::Ordering::Relaxed) {
+        return demo_for(&state, demo_tick());
+    }
+    current_summary(&state)
+}
+
+/// Analyzes the newest replay for the current beatmap (results screen button).
+/// The frontend opens the analyzer panel itself.
+#[tauri::command]
+pub fn analyze_latest_replay(state: State<'_, AppState>) -> Result<AnalyzerReport, String> {
+    let osu_dir = crate::hub::discover_osu_dir().ok_or_else(|| "osu_dir_not_found".to_string())?;
+    let songs_dir = state
+        .songs_dir
+        .lock()
+        .map(|p| p.clone())
+        .unwrap_or_else(|_| osu_dir.join("Songs"));
+    let prefer_md5 = state
+        .analyzer
+        .lock()
+        .map(|s| s.map_md5().to_string())
+        .unwrap_or_default();
+    let area = prefs_area(&state);
+    let mut report =
+        super::replay::analyze_latest(&osu_dir, &songs_dir, &prefer_md5, area.as_ref())?;
+    if let Ok(mut rv) = state.replay_view.lock() {
+        *rv = Some(report.clone());
+    }
+    invalidate_advice(&state);
+    // Return the report with aggregate advice applied, same as analyzer_report.
+    if let Ok(sess) = state.analyzer.lock() {
+        let adv = advice_fresh(&state, &sess, area.as_ref(), Some(&report.notes));
+        apply_advice(&mut report.summary, &adv);
+    }
+    Ok(report)
+}
+
+#[tauri::command]
+pub fn detect_tablet_area(state: State<'_, AppState>) -> DetectResult {
+    let res = tablet::detect();
+    if let Some(found) = &res.found {
+        {
+            if let Ok(mut prefs) = state.prefs.lock() {
+                prefs.tablet_area = Some(found.clone());
+            }
+        }
+        state.save_prefs();
+    }
+    res
+}
+
+#[tauri::command]
+pub fn open_analyzer(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("analyzer") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+#[tauri::command]
+pub fn minimize_analyzer(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("analyzer") {
+        let _ = w.minimize();
+    }
+}
+
+#[tauri::command]
+pub fn hide_analyzer(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("analyzer") {
+        let _ = w.hide();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::TabletAreaPrefs;
+    use std::path::PathBuf;
+
+    fn temp_map(name: &str, body: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("aura_an_test_{}_{}", std::process::id(), name));
+        let folder = dir.join("m");
+        let _ = std::fs::create_dir_all(&folder);
+        let path = folder.join("t.osu");
+        std::fs::write(&path, body).unwrap();
+        path
+    }
+
+    #[test]
+    fn beatmap_parsing_and_windows() {
+        let path = temp_map(
+            "beatmap",
+            "osu file format v14\n[General]\nMode: 0\n[Difficulty]\nCircleSize: 4\nOverallDifficulty: 8\n[HitObjects]\n100,100,1000,1,0,0:0:0:0:\n200,150,1500,2,0,L|250:150,1,100\n300,200,2000,1,0,0:0:0:0:\n400,250,2500,8,0,1000\n",
+        );
+        let m = beatmap::parse(&path, 0).unwrap();
+        assert_eq!(m.objects.len(), 3);
+        assert!((m.win300 - 32.0).abs() < 0.01);
+        assert!((m.win100 - 76.0).abs() < 0.01);
+        assert!((m.win50 - 120.0).abs() < 0.01);
+        assert!((m.radius - (54.4 - 4.48 * 4.0)).abs() < 0.01);
+        assert_eq!(m.objects[1].kind, beatmap::ObjKind::Slider);
+
+        // DT compresses the real clock by 1.5.
+        let dt = beatmap::parse(&path, 64).unwrap();
+        assert!((dt.objects[0].time_ms - 1000.0 / 1.5).abs() < 0.01);
+        // HR raises OD to 10 (capped): 300 window becomes 20 ms.
+        let hr = beatmap::parse(&path, 16).unwrap();
+        assert!((hr.win300 - 20.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn session_matches_hits_and_misses() {
+        let path = temp_map(
+            "session",
+            "osu file format v14\n[General]\nMode: 0\n[Difficulty]\nCircleSize: 4\nOverallDifficulty: 8\n[HitObjects]\n100,100,1000,1,0,0:0:0:0:\n200,150,1500,2,0,L|250:150,1,100\n300,200,2000,1,0,0:0:0:0:\n",
+        );
+        let songs = path.parent().unwrap().parent().unwrap().to_path_buf();
+        let mut sess = AnalyzerSession::default();
+        let base = Instant::now();
+        let run = |sess: &mut AnalyzerSession, pt: i32, errs: Vec<i32>| {
+            let f = Feed {
+                playing: true,
+                play_time: pt,
+                audio_time: None,
+                retries: 0,
+                mods: 0,
+                folder: "m",
+                osu_file: "t.osu",
+                map_md5: "",
+                map_title: "Test",
+                songs_dir: &songs,
+                hit_errors: &errs,
+                now: base,
+                pid: 0,
+            };
+            sess.handle(&f);
+        };
+        run(&mut sess, 900, vec![]);
+        run(&mut sess, 1100, vec![5]);
+        run(&mut sess, 1700, vec![5, -70]);
+        run(&mut sess, 2300, vec![5, -70]);
+        assert_eq!(sess.notes.len(), 3);
+        assert_eq!(sess.notes[0].verdict, "300");
+        assert!((sess.notes[0].timing_ms.unwrap() - 5.0).abs() < 0.01);
+        assert_eq!(sess.notes[1].verdict, "100");
+        assert_eq!(sess.notes[1].kind, "slider");
+        assert_eq!(sess.notes[2].verdict, "miss");
+        let sum = sess.summary(None);
+        assert_eq!(sum.notes, 3);
+        assert_eq!(sum.hits, 2);
+        assert_eq!(sum.misses, 1);
+        assert!((sum.timing_mean + 32.5).abs() < 0.01);
+        assert_eq!(sum.advice.code, "no_area");
+    }
+
+    #[test]
+    #[ignore]
+    fn sim_live_from_replay() {
+        use crate::analyzer::replay;
+        let Some(pid) = crate::osu::process::find_pid("osu!.exe") else {
+            eprintln!("SIM skip: osu! is not running");
+            return;
+        };
+        let Some(rect) = cursor::client_rect(pid) else {
+            eprintln!("SIM skip: no client rect");
+            return;
+        };
+        let replays = Path::new(r"H:\osu!\Replays");
+        let osu_dir = Path::new(r"H:\osu!");
+        let songs = osu_dir.join("Songs");
+        if !replays.is_dir() || !songs.is_dir() {
+            return;
+        }
+        let mut files: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(replays) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.extension().map(|s| s.eq_ignore_ascii_case("osr")).unwrap_or(false) {
+                    let m = e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                    files.push((m, p));
+                }
+            }
+        }
+        files.sort_by(|a, b| b.0.cmp(&a.0));
+        for (_, path) in files.iter().take(6) {
+            let Some((hdr, frames)) = replay::load_frames(path) else { continue };
+            if hdr.mode != 0 {
+                continue;
+            }
+            let Some(map_path) = replay::find_map(osu_dir, &songs, &hdr.beatmap_md5) else { continue };
+            let Some(map) = beatmap::parse(&map_path, hdr.mods) else { continue };
+            let folder = map_path.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let osu_file = map_path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let truth = replay::analyze_frames(&frames, &map, "t");
+            let mut events: Vec<(f64, i32)> = Vec::new();
+            for n in &truth {
+                if let Some(e) = n.timing_ms {
+                    events.push((n.time_ms + e as f64, e.round() as i32));
+                }
+            }
+            let mut track: Vec<(f64, f32, f32)> = Vec::new();
+            let mut t = 0.0f64;
+            let mut max_t = 0.0f64;
+            for f in &frames {
+                if f.delta < 0 {
+                    t += f.delta as f64;
+                    continue;
+                }
+                t += f.delta as f64;
+                if t > max_t {
+                    max_t = t;
+                }
+                if (0.0..=512.0).contains(&f.x) && (0.0..=384.0).contains(&f.y) {
+                    track.push((t, f.x, f.y));
+                }
+            }
+            cursor::clear_test();
+            let base = Instant::now() + Duration::from_secs(1);
+            let mut sess = AnalyzerSession::default();
+            let mut errors: Vec<i32> = Vec::new();
+            let mut ev_i = 0usize;
+            let mut tr_i = 0usize;
+            let mut tick = 0i64;
+            while (tick as f64) <= max_t + 1500.0 {
+                let tt = tick as f64;
+                while tr_i < track.len() && track[tr_i].0 <= tt {
+                    let (sx, sy) = cursor::to_screen(track[tr_i].1, track[tr_i].2, &rect);
+                    let at = base + Duration::from_millis(track[tr_i].0.round() as u64);
+                    cursor::push_test_sample(at, sx, sy);
+                    tr_i += 1;
+                }
+                while ev_i < events.len() && events[ev_i].0 <= tt {
+                    errors.push(events[ev_i].1);
+                    ev_i += 1;
+                }
+                let feed = Feed {
+                    playing: true,
+                    play_time: tt as i32,
+                    audio_time: None,
+                    retries: 0,
+                    mods: hdr.mods,
+                    folder: &folder,
+                    osu_file: &osu_file,
+                    map_md5: &hdr.beatmap_md5,
+                    map_title: "sim",
+                    songs_dir: &songs,
+                    hit_errors: &errors,
+                    now: base + Duration::from_millis(tt.round() as u64),
+                    pid,
+                };
+                sess.handle(&feed);
+                tick += 33;
+            }
+            let sim = sess.summary(None);
+            let truth_sum = summarize(&truth, false, "truth", None);
+            eprintln!(
+                "SIM {} sim: notes={} hits={} misses={} mean={:.1} sigma={:.1} aimMeanR={:.3} p90={:.3} edge={:.3}",
+                path.file_name().unwrap().to_string_lossy(),
+                sim.notes, sim.hits, sim.misses, sim.timing_mean, sim.timing_sigma, sim.aim_mean_r, sim.aim_p90_r, sim.edge_share
+            );
+            eprintln!(
+                "SIM truth: notes={} hits={} misses={} mean={:.1} sigma={:.1} aimMeanR={:.3} p90={:.3} edge={:.3}",
+                truth_sum.notes, truth_sum.hits, truth_sum.misses, truth_sum.timing_mean, truth_sum.timing_sigma, truth_sum.aim_mean_r, truth_sum.aim_p90_r, truth_sum.edge_share
+            );
+            break;
+        }
+    }
+
+    #[test]
+    fn advice_codes() {
+        let none = tablet::advise(&[], None);
+        assert_eq!(none.code, "no_area");
+
+        let area = TabletAreaPrefs {
+            width: 85.0,
+            height: 53.0,
+            source: "manual".into(),
+        };
+        let few = vec![AnalyzerNote::default(); 10];
+        assert_eq!(tablet::advise(&few, Some(&area)).code, "collecting");
+
+        // Clean notes with low aim error and no pressure -> keep.
+        let clean: Vec<AnalyzerNote> = (0..45)
+            .map(|i| AnalyzerNote {
+                index: i,
+                verdict: "300".into(),
+                timing_ms: Some(1.0),
+                aim_r: Some(0.15),
+                jump_dist: 80.0,
+                jump_time: 300.0,
+                peak_speed: Some(3000.0),
+                ..Default::default()
+            })
+            .collect();
+        assert_eq!(tablet::advise(&clean, Some(&area)).code, "keep");
+
+        // Wide aim spread -> enlarge.
+        let mut wide = clean.clone();
+        for n in &mut wide {
+            n.aim_r = Some(0.95);
+        }
+        let a = tablet::advise(&wide, Some(&area));
+        assert_eq!(a.code, "enlarge");
+        assert!(a.rec_w > 85.0 && a.delta_pct > 0.0);
+    }
+}

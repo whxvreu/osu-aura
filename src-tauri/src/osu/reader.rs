@@ -16,6 +16,8 @@ pub const SIGS: &[(&str, &str, bool)] = &[
         false,
     ),
     ("PlayTime", "5E 5F 5D C3 A1 ?? ?? ?? ?? 89 ?? 04", false),
+    // Gameplay/audio clock used for hit judgements (same clock as beatmap object times).
+    ("AudioTime", "DE E9 83 EC 04 D9 1C 24 E8 ?? ?? ?? ?? 8B 85", false),
     ("ChatChecker", "0A D7 23 3C 00 00 ?? 01", false),
     ("SkinData", "75 21 8B 1D", false),
 ];
@@ -26,6 +28,7 @@ const TAG_DEFS: &[(&str, &str)] = &[
     ("menu_mode", "[Base - 0x33]"),
     ("menu_mods", "[MenuMods + 0x9]"),
     ("play_time", "[PlayTime + 0x5]"),
+    ("audio_time", "[AudioTime + 0x1E]"),
     ("songs_folder", "[[Settings + 0xB8] + 0x4]"),
     // selected beatmap info
     ("artist", "[[Beatmap] + 0x18]"),
@@ -120,6 +123,8 @@ pub struct RawState {
     pub menu_mode: Option<i32>,
     pub menu_mods: u32,
     pub play_time: i32,
+    /// Audio/gameplay clock used by hit judgements, if its signature was found.
+    pub audio_time: Option<i32>,
     pub map: Option<RawMap>,
     pub gameplay: Option<RawGameplay>,
     /// Score shown on the results / replay info screen (status 7).
@@ -628,11 +633,18 @@ impl OsuReader {
         } else {
             None
         };
+        // Re-read the gameplay clock AFTER the hit-error list was snapshotted.
+        // The analyzer matches new hit errors to beatmap objects by press time,
+        // so the clock must be taken at the same moment as the errors (reading
+        // the map strings and gameplay fields can otherwise lag by 10+ ms).
+        let play_time = self.read_i32("play_time").unwrap_or(play_time);
+        let audio_time = self.read_i32("audio_time");
         RawState {
             status,
             menu_mode,
             menu_mods,
             play_time,
+            audio_time,
             map,
             gameplay,
             result,

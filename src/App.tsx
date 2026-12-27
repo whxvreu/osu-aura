@@ -8,11 +8,13 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { api, IS_TAURI } from "./api";
 import { DynamicIsland } from "./components/DynamicIsland";
 import { dict, useLang } from "./i18n";
 import {
   AccuracyWidget,
+  AnalyzerWidget,
   ComboBoxWidget,
   GradeWidget,
   HitErrorWidget,
@@ -38,7 +40,6 @@ import {
   DEFAULT_PALETTE,
   type Diag,
   type DiscordPrefs,
-  type Snapshot,
   type UpdateStatus,
 } from "./types";
 
@@ -124,6 +125,7 @@ const RU = {
   wd_livepp: "Компактный PP на лету во время игры",
   wd_score: "Счёт, точность, комбо, грейд",
   wd_hiterror: "График ошибок попаданий и UR",
+  wd_analyzer: "Разбор ошибок по нотам и совет по области планшета",
   wd_playerhp: "Аватар, ник и полоса здоровья",
   wd_progress: "Карта, звёзды, BPM, время и хиты",
   resizeHint: "Потяни, чтобы изменить размер",
@@ -213,6 +215,7 @@ const EN: typeof RU = {
   wd_livepp: "Compact live PP while playing",
   wd_score: "Score, accuracy, combo, grade",
   wd_hiterror: "Hit error plot and UR",
+  wd_analyzer: "Per-note error review and tablet area advice",
   wd_playerhp: "Avatar, nickname and HP bar",
   wd_progress: "Beatmap, stars, BPM, time and hits",
   resizeHint: "Drag to resize",
@@ -621,11 +624,13 @@ function Toggle({
 }
 
 function EditBar({
-  snapshot,
+  demo,
+  connected,
   diag,
   editMode,
 }: {
-  snapshot: Snapshot;
+  demo: boolean;
+  connected: boolean;
   diag: Diag | null;
   editMode: boolean;
 }) {
@@ -783,6 +788,7 @@ function EditBar({
       case "livepp": return T.wd_livepp;
       case "score": return T.wd_score;
       case "hiterror": return T.wd_hiterror;
+      case "analyzer": return T.wd_analyzer;
       case "playerhp": return T.wd_playerhp;
       case "progress": return T.wd_progress;
     }
@@ -796,7 +802,7 @@ function EditBar({
         <div>
           <div className="ebar__title">{T.editorTitle}</div>
           <div className="ebar__sub">
-            {snapshot.demo ? T.statusDemo : snapshot.connected ? T.statusConnected : T.statusMissing}
+            {demo ? T.statusDemo : connected ? T.statusConnected : T.statusMissing}
             {diag?.pid ? ` · pid ${diag.pid}` : ""}
             {` · ${T.profile(profiles[activeProfile]?.name ?? "—")} · ${T.keysHint}`}
           </div>
@@ -848,9 +854,9 @@ function EditBar({
         </button>
         <button
           type="button"
-          className={`ebar__btn ${snapshot.demo ? "is-on" : ""}`}
-          onClick={() => void api.setDemo(!snapshot.demo)}
-          aria-pressed={snapshot.demo}
+          className={`ebar__btn ${demo ? "is-on" : ""}`}
+          onClick={() => void api.setDemo(!demo)}
+          aria-pressed={demo}
         >
           {T.demo}
         </button>
@@ -1219,16 +1225,54 @@ const WIDGET_COMPONENTS: Record<WidgetId, () => ReactNode> = {
   livepp: () => <LivePpWidget />,
   score: () => <ScoreWidget />,
   hiterror: () => <HitErrorWidget />,
+  analyzer: () => <AnalyzerWidget />,
   progress: () => <MapProgressWidget />,
   playerhp: () => <PlayerHpWidget />,
 };
 
 export default function App() {
-  const snapshot = useApp((s) => s.snapshot);
+  // Only subscribe to the snapshot fields App actually renders; the widgets
+  // select their own slices, so gameplay ticks no longer re-render the shell.
+  const {
+    playing,
+    hasMap,
+    resultMode,
+    demo,
+    connected,
+    mapKey,
+    playerUid,
+    accent,
+    accent2,
+    tint,
+    ink,
+    isDark,
+    bgAvg,
+  } = useApp(
+    useShallow((s) => {
+      const snap = s.snapshot;
+      const p = snap.palette;
+      return {
+        playing: snap.gameplay.active,
+        hasMap: Boolean(snap.map),
+        resultMode: snap.result != null,
+        demo: snap.demo,
+        connected: snap.connected,
+        mapKey: snap.map?.key ?? null,
+        playerUid: snap.player.uid,
+        accent: p.accent,
+        accent2: p.accent2,
+        tint: p.tint,
+        ink: p.ink,
+        isDark: p.isDark,
+        bgAvg: p.bgAvg,
+      };
+    }),
+  );
   const editMode = useApp((s) => s.editMode);
   const setSnapshot = useApp((s) => s.setSnapshot);
   const setEditMode = useApp((s) => s.setEditMode);
   const setMedia = useApp((s) => s.setMedia);
+  const setAvatar = useApp((s) => s.setAvatar);
   const [guides, setGuides] = useState<Guides>({ v: null, h: null });
   const [diag, setDiag] = useState<Diag | null>(null);
   const [ready, setReady] = useState(false);
@@ -1301,12 +1345,21 @@ export default function App() {
           const refresh = () => {
             api.getSnapshot().then((s) => alive && setSnapshot(s)).catch(() => {});
           };
-          const events = ["avatar", "prefs-changed"];
+          const events = ["prefs-changed"];
           events.forEach((evt) => {
             listen(evt, refresh).then((fn) => {
               if (alive) offs.push(fn);
               else fn();
             });
+          });
+          listen<string>("lang-changed", (e) => {
+            const v = e.payload;
+            if (v === "ru" || v === "en") {
+              useLayout.setState({ lang: v });
+            }
+          }).then((fn) => {
+            if (alive) offs.push(fn);
+            else fn();
           });
         })
         .catch(() => {});
@@ -1323,8 +1376,26 @@ export default function App() {
     };
   }, [setEditMode, setSnapshot]);
 
+  // Fetch the player avatar separately from the snapshot (by player uid).
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      api
+        .getAvatar(playerUid)
+        .then((a) => {
+          if (alive) setAvatar(a);
+        })
+        .catch(() => {});
+    };
+    load();
+    const sub = api.onAvatar(load);
+    return () => {
+      alive = false;
+      sub.then((fn) => fn()).catch(() => {});
+    };
+  }, [playerUid, setAvatar]);
+
   // Pull the blurred background / thumbnail for a new map.
-  const mapKey = snapshot.map?.key ?? null;
   const media = useApp((s) => (mapKey ? s.media[mapKey] : undefined));
   useEffect(() => {
     if (!mapKey || media) return;
@@ -1373,10 +1444,11 @@ export default function App() {
     void api.setHoldMs(holdMs);
   }, [holdMs]);
 
-  const playing = snapshot.gameplay.active;
-  const hasMap = Boolean(snapshot.map);
-  const resultMode = snapshot.result != null;
-  const palette = media?.palette ?? snapshot.palette ?? DEFAULT_PALETTE;
+  const snapPalette = useMemo(
+    () => ({ accent, accent2, tint, ink, isDark, bgAvg }),
+    [accent, accent2, tint, ink, isDark, bgAvg],
+  );
+  const palette = media?.palette ?? snapPalette ?? DEFAULT_PALETTE;
   const lightBg = palette.isDark === false;
   const rootStyle = useMemo(() => {
     // Light map art: widgets get a dark card tint and light text (no text shadows).
@@ -1425,7 +1497,7 @@ export default function App() {
         <div className="guide guide--h" style={{ top: guides.h }} aria-hidden="true" />
       )}
 
-      <EditBar snapshot={snapshot} diag={diag} editMode={editMode} />
+      <EditBar demo={demo} connected={connected} diag={diag} editMode={editMode} />
       <DynamicIsland promptAuth={promptAuth} onPromptAuthHandled={handlePromptAuth} />
 
       {editMode && <div className="grid-overlay" aria-hidden="true" />}

@@ -57,7 +57,7 @@ export interface Gameplay {
 
 export interface Player {
   name: string;
-  avatar: string | null;
+  uid: number;
 }
 
 export interface Palette {
@@ -80,6 +80,148 @@ export interface ResultInfo {
   modsStr: string;
 }
 
+export interface AnalyzerNote {
+  index: number;
+  timeMs: number;
+  kind: string;
+  x: number;
+  y: number;
+  timingMs: number | null;
+  aimPx: number | null;
+  aimR: number | null;
+  aimDx: number | null;
+  aimDy: number | null;
+  jumpDist: number;
+  jumpTime: number;
+  peakSpeed: number | null;
+  verdict: string;
+  reason: string;
+}
+
+export interface TabletAreaPrefs {
+  width: number;
+  height: number;
+  source?: string;
+}
+
+export interface TabletAdvice {
+  haveArea: boolean;
+  areaW: number;
+  areaH: number;
+  source: string;
+  code: string;
+  recW: number;
+  recH: number;
+  deltaPct: number;
+  speedPressure: number;
+  precisionPressure: number;
+  notes: number;
+  notesNeeded: number;
+  sessions?: number;
+  lateShare: number;
+  edgeShare: number;
+}
+
+export interface AnalyzerHistoryEntry {
+  id: number;
+  savedAt: number;
+  summary: AnalyzerSummary;
+}
+
+export interface AnalyzerSummary {
+  source: string;
+  active: boolean;
+  mapName: string;
+  player: string;
+  mods: string;
+  score: number;
+  accuracy: number;
+  replayFile: string;
+  win300: number;
+  win100: number;
+  win50: number;
+  notes: number;
+  hits: number;
+  misses: number;
+  timingMean: number;
+  timingSigma: number;
+  ur: number;
+  aimMeanR: number;
+  aimP90R: number;
+  lateShare: number;
+  earlyShare: number;
+  edgeShare: number;
+  speedPressure: number;
+  precisionPressure: number;
+  last: AnalyzerNote | null;
+  recent: AnalyzerNote[];
+  advice: TabletAdvice;
+}
+
+export interface AnalyzerReport {
+  summary: AnalyzerSummary;
+  notes: AnalyzerNote[];
+}
+
+export interface DetectProbe {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface DetectResult {
+  found: TabletAreaPrefs | null;
+  probes: DetectProbe[];
+}
+
+export const EMPTY_ADVICE: TabletAdvice = {
+  haveArea: false,
+  areaW: 0,
+  areaH: 0,
+  source: "",
+  code: "no_area",
+  recW: 0,
+  recH: 0,
+  deltaPct: 0,
+  speedPressure: 0,
+  precisionPressure: 0,
+  notes: 0,
+  notesNeeded: 40,
+  sessions: 0,
+  lateShare: 0,
+  edgeShare: 0,
+};
+
+export const EMPTY_ANALYZER: AnalyzerSummary = {
+  source: "live",
+  active: false,
+  mapName: "",
+  player: "",
+  mods: "",
+  score: 0,
+  accuracy: 0,
+  replayFile: "",
+  win300: 32,
+  win100: 76,
+  win50: 120,
+  notes: 0,
+  hits: 0,
+  misses: 0,
+  timingMean: 0,
+  timingSigma: 0,
+  ur: 0,
+  aimMeanR: 0,
+  aimP90R: 0,
+  lateShare: 0,
+  earlyShare: 0,
+  edgeShare: 0,
+  speedPressure: 0,
+  precisionPressure: 0,
+  last: null,
+  recent: [],
+  advice: EMPTY_ADVICE,
+};
+
 export interface Snapshot {
   connected: boolean;
   demo: boolean;
@@ -92,6 +234,7 @@ export interface Snapshot {
   palette: Palette;
   editMode: boolean;
   message: string | null;
+  analyzer: AnalyzerSummary;
 }
 
 export interface MapMedia {
@@ -355,7 +498,7 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   gameState: "offline",
   tick: 0,
   map: null,
-  player: { name: "player", avatar: null },
+  player: { name: "player", uid: 0 },
   gameplay: {
     active: false,
     paused: false,
@@ -376,4 +519,5 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   palette: DEFAULT_PALETTE,
   editMode: false,
   message: null,
+  analyzer: EMPTY_ANALYZER,
 };

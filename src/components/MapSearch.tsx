@@ -129,7 +129,9 @@ const RU = {
   profileWord: "профиль",
   logout: "Выйти",
   chatBtn: "Чат",
-  chatTitle: "Чат osu! — твои сообщения с сайта",
+  analyzerBtn: "Анализатор",
+  analyzerTitle: "Открыть анализатор ошибок по нотам",
+  chatTitle: "Чат osu! - твои сообщения с сайта",
   tabSearch: "Поиск",
   tabPerf: "Performance",
   tabScore: "Score",
@@ -236,7 +238,9 @@ const EN: typeof RU = {
   profileWord: "profile",
   logout: "Log out",
   chatBtn: "Chat",
-  chatTitle: "osu! chat — your messages from the website",
+  analyzerBtn: "Analyzer",
+  analyzerTitle: "Open the per-note error analyzer",
+  chatTitle: "osu! chat - your messages from the website",
   tabSearch: "Search",
   tabPerf: "Performance",
   tabScore: "Score",
@@ -484,7 +488,13 @@ function OsuIcon({
 type Tab = "maps" | "users" | "profile";
 type UsersView = { kind: "search" } | { kind: "profile"; user: string; fromChat?: boolean };
 
-export function MapSearch({ onClose }: { onClose: () => void }) {
+export function MapSearch({
+  onClose,
+  onOpenAnalyzer,
+}: {
+  onClose: () => void;
+  onOpenAnalyzer?: () => void;
+}) {
   const lang = useLang();
   const T = dict(lang, RU, EN);
   const statusOptions: DropdownOption[] = [
@@ -1722,6 +1732,31 @@ export function MapSearch({ onClose }: { onClose: () => void }) {
                 {T.myProfileTab}
               </button>
             </div>
+            <button
+              type="button"
+              className="imaps__chat imaps__analyzer"
+              title={T.analyzerTitle}
+              onClick={() => {
+                if (onOpenAnalyzer) {
+                  onOpenAnalyzer();
+                } else {
+                  void api.openAnalyzer();
+                  onClose();
+                }
+              }}
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                <circle cx="12" cy="12" r="7.2" fill="none" stroke="currentColor" strokeWidth="1.9" />
+                <circle cx="12" cy="12" r="2.4" fill="currentColor" />
+                <path
+                  d="M12 2.2v2.6M12 19.2v2.6M2.2 12h2.6M19.2 12h2.6"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                />
+              </svg>
+              <span>{T.analyzerBtn}</span>
+            </button>
             <button
               type="button"
               className={`imaps__chat ${chatOpen ? "is-active" : ""}`}

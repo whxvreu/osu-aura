@@ -17,6 +17,10 @@ import type {
   OsuUserSearchResult,
   Snapshot,
   UpdateStatus,
+  AnalyzerHistoryEntry,
+  AnalyzerReport,
+  AnalyzerSummary,
+  DetectResult,
 } from "./types";
 import * as mock from "./mock";
 
@@ -45,6 +49,20 @@ export async function getAudio(key: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+export async function getAvatar(uid: number): Promise<string | null> {
+  if (!IS_TAURI) return mock.getAvatar(uid);
+  try {
+    return await invoke<string | null>("get_avatar", { uid });
+  } catch {
+    return null;
+  }
+}
+
+export async function onAvatar(cb: () => void): Promise<Unsub> {
+  if (!IS_TAURI) return () => {};
+  return listenTauri<unknown>("avatar", () => cb());
 }
 
 export async function getMedia(key: string): Promise<MapMedia | null> {
@@ -366,9 +384,181 @@ export async function onIslandHold(cb: (e: IslandHoldEvent) => void): Promise<Un
   return IS_TAURI ? listenTauri<IslandHoldEvent>("island-hold", cb) : mock.onHold(cb);
 }
 
+// ------------------------------------------------------------------ launcher
+
+export interface LauncherInfo {
+  osuDir: string | null;
+  osuExe: string | null;
+  running: boolean;
+  pid: number | null;
+  overlayPinned: boolean;
+}
+
+export interface LaunchResult {
+  launched: boolean;
+  alreadyRunning: boolean;
+  path: string;
+}
+
+export async function launcherInfo(): Promise<LauncherInfo> {
+  if (!IS_TAURI) {
+    return {
+      osuDir: "H:\\osu!",
+      osuExe: "H:\\osu!\\osu!.exe",
+      running: true,
+      pid: 4242,
+      overlayPinned: false,
+    };
+  }
+  return invoke<LauncherInfo>("get_launcher_info");
+}
+
+export async function showOverlay(): Promise<void> {
+  if (!IS_TAURI) return;
+  await invoke("show_overlay");
+}
+
+export async function hideOverlay(): Promise<void> {
+  if (!IS_TAURI) return;
+  await invoke("hide_overlay");
+}
+
+export async function launchOsu(): Promise<LaunchResult> {
+  if (!IS_TAURI) {
+    return { launched: true, alreadyRunning: false, path: "H:\\osu!\\osu!.exe" };
+  }
+  return invoke<LaunchResult>("launch_osu");
+}
+
+export async function hideLauncher(): Promise<void> {
+  if (!IS_TAURI) return;
+  try {
+    await invoke("hide_launcher");
+  } catch {
+    // ignored
+  }
+}
+
+export async function minimizeLauncher(): Promise<void> {
+  if (!IS_TAURI) return;
+  try {
+    await invoke("minimize_launcher");
+  } catch {
+    // ignored
+  }
+}
+
+export async function openSearchFromLauncher(): Promise<void> {
+  if (!IS_TAURI) return;
+  await invoke("open_search_from_launcher");
+}
+
+export async function onOpenSearch(cb: () => void): Promise<Unsub> {
+  if (!IS_TAURI) return () => {};
+  return listenTauri<null>("open-search", () => cb());
+}
+
+// ------------------------------------------------------------------ analyzer
+
+function mockAnalyzerReport(): AnalyzerReport {
+  const s = mock.snapshot().analyzer;
+  return { summary: s, notes: s.recent };
+}
+
+export async function getAnalyzerReport(): Promise<AnalyzerReport> {
+  if (!IS_TAURI) return mockAnalyzerReport();
+  return invoke<AnalyzerReport>("analyzer_report");
+}
+
+export async function getAnalyzerHistory(): Promise<AnalyzerHistoryEntry[]> {
+  if (!IS_TAURI) return [];
+  return invoke<AnalyzerHistoryEntry[]>("analyzer_history");
+}
+
+export async function getAnalyzerHistorySession(
+  id: number,
+): Promise<AnalyzerReport | null> {
+  if (!IS_TAURI) return null;
+  return invoke<AnalyzerReport | null>("analyzer_history_get", { id });
+}
+
+export async function resetAnalyzer(): Promise<AnalyzerSummary> {
+  if (!IS_TAURI) return mock.snapshot().analyzer;
+  return invoke<AnalyzerSummary>("analyzer_reset");
+}
+
+export async function setTabletArea(
+  width: number | null,
+  height: number | null,
+): Promise<AnalyzerSummary> {
+  if (!IS_TAURI) {
+    const s = mock.snapshot().analyzer;
+    if (width != null && height != null) {
+      s.advice = {
+        ...s.advice,
+        haveArea: true,
+        areaW: width,
+        areaH: height,
+        source: "manual",
+      };
+    } else {
+      s.advice = {
+        ...s.advice,
+        haveArea: false,
+        code: "no_area",
+        areaW: 0,
+        areaH: 0,
+        source: "",
+      };
+    }
+    return s;
+  }
+  return invoke<AnalyzerSummary>("set_tablet_area", { width, height });
+}
+
+export async function detectTabletArea(): Promise<DetectResult> {
+  if (!IS_TAURI) {
+    return {
+      found: null,
+      probes: [{ name: "OpenTabletDriver", ok: false, detail: "browser preview" }],
+    };
+  }
+  return invoke<DetectResult>("detect_tablet_area");
+}
+
+export async function analyzeLatestReplay(): Promise<AnalyzerReport> {
+  if (!IS_TAURI) return mockAnalyzerReport();
+  return invoke<AnalyzerReport>("analyze_latest_replay");
+}
+
+export async function useLiveAnalyzer(): Promise<AnalyzerSummary> {
+  if (!IS_TAURI) return mock.snapshot().analyzer;
+  return invoke<AnalyzerSummary>("analyzer_use_live");
+}
+
+export async function openAnalyzer(): Promise<void> {
+  if (!IS_TAURI) {
+    window.open(`?view=analyzer`, "_blank");
+    return;
+  }
+  await invoke("open_analyzer");
+}
+
+export async function minimizeAnalyzer(): Promise<void> {
+  if (!IS_TAURI) return;
+  await invoke("minimize_analyzer");
+}
+
+export async function hideAnalyzer(): Promise<void> {
+  if (!IS_TAURI) return;
+  await invoke("hide_analyzer");
+}
+
 export const api = {
   getSnapshot,
   getDiag,
+  getAvatar,
+  onAvatar,
   getMedia,
   getAudio,
   setEditMode,
@@ -411,6 +601,25 @@ export const api = {
   onEditMode,
   onIslandHover,
   onIslandHold,
+  launcherInfo,
+  launchOsu,
+  showOverlay,
+  hideOverlay,
+  hideLauncher,
+  minimizeLauncher,
+  openSearchFromLauncher,
+  onOpenSearch,
+  getAnalyzerReport,
+  getAnalyzerHistory,
+  getAnalyzerHistorySession,
+  resetAnalyzer,
+  setTabletArea,
+  detectTabletArea,
+  analyzeLatestReplay,
+  useLiveAnalyzer,
+  openAnalyzer,
+  minimizeAnalyzer,
+  hideAnalyzer,
 };
 
 export const mockPointer = {

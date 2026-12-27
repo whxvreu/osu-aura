@@ -1,7 +1,9 @@
+mod analyzer;
 mod demo;
 mod discord;
 mod hub;
 mod input;
+mod launcher;
 mod model;
 mod osu;
 mod osu_api;
@@ -29,15 +31,17 @@ fn toggle_demo(app: &tauri::AppHandle) {
 }
 
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    let launcher_item = MenuItem::with_id(app, "launcher", "Открыть лаунчер / Open launcher", true, None::<&str>)?;
     let edit = MenuItem::with_id(app, "edit", "Edit layout  (Ctrl+Alt+O)", true, None::<&str>)?;
     let demo = MenuItem::with_id(app, "demo", "Toggle demo mode", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&edit, &demo, &quit])?;
+    let menu = Menu::with_items(app, &[&launcher_item, &edit, &demo, &quit])?;
     let mut builder = TrayIconBuilder::with_id("main-tray")
         .menu(&menu)
         .tooltip("osu! Aura")
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id.as_ref() {
+            "launcher" => launcher::show_launcher(app),
             "edit" => toggle_edit(app),
             "demo" => toggle_demo(app),
             "quit" => app.exit(0),
@@ -50,6 +54,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
                 ..
             } = event
             {
+                launcher::show_launcher(tray.app_handle());
                 let _ = tray.app_handle().emit("tray-left-click", ());
             }
         });
@@ -103,6 +108,12 @@ pub fn run() {
                 let _ = w.set_always_on_top(true);
             }
 
+            if let Some(w) = app.get_webview_window("launcher") {
+                let _ = w.center();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+
             build_tray(app)?;
 
             let hk = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyO);
@@ -111,12 +122,31 @@ pub fn run() {
             input::spawn(handle.clone(), ctrl_for_setup);
             input::spawn_overlay_visibility(handle.clone());
             hub::spawn_state_loop(handle.clone());
+            analyzer::cursor::spawn();
             discord::spawn(handle.clone());
             updater::spawn(handle.clone());
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "launcher" {
+                    // Closing the launcher keeps Aura alive in the tray.
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
+            launcher::get_launcher_info,
+            launcher::launch_osu,
+            launcher::open_launcher,
+            launcher::hide_launcher,
+            launcher::minimize_launcher,
+            launcher::show_overlay,
+            launcher::hide_overlay,
+            launcher::open_search_from_launcher,
             hub::get_snapshot,
+            hub::get_avatar,
             hub::get_diag,
             hub::get_media,
             hub::get_audio,
@@ -153,6 +183,17 @@ pub fn run() {
             hub::set_uid,
             hub::set_name,
             hub::reload_reader,
+            analyzer::live::analyzer_report,
+            analyzer::live::analyzer_reset,
+            analyzer::live::analyzer_use_live,
+            analyzer::live::analyzer_history,
+            analyzer::live::analyzer_history_get,
+            analyzer::live::analyze_latest_replay,
+            analyzer::live::set_tablet_area,
+            analyzer::live::detect_tablet_area,
+            analyzer::live::open_analyzer,
+            analyzer::live::minimize_analyzer,
+            analyzer::live::hide_analyzer,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

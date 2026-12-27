@@ -19,6 +19,9 @@ import {
   type OsuUserSearchResult,
   type Palette,
   type Snapshot,
+  type AnalyzerNote,
+  type AnalyzerSummary,
+  type TabletAdvice,
 } from "./types";
 
 // Browser-only demo backend so the UI can be previewed without Tauri.
@@ -232,6 +235,86 @@ function hash(n: number): number {
   return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
 }
 
+function mockAnalyzer(errorLog: number[], now: number): AnalyzerSummary {
+  const t = Math.max(0, now - started);
+  const recent: AnalyzerNote[] = errorLog.slice(-12).map((e, i) => {
+    const r = hash(i * 31 + 5);
+    const aimR = 0.18 + r * 0.42;
+    const miss = r > 0.955;
+    return {
+      index: Math.max(0, errorLog.length - 12 + i),
+      timeMs: Math.round(t - (12 - i) * 380),
+      kind: i % 3 === 0 ? "slider" : "circle",
+      x: 80 + ((i * 97) % 340),
+      y: 70 + ((i * 61) % 240),
+      timingMs: miss ? null : Math.round(e * 10) / 10,
+      aimPx: miss ? null : Math.round(aimR * 28 * 10) / 10,
+      aimR: miss ? null : Math.round(aimR * 1000) / 1000,
+      aimDx: miss ? null : Math.round(Math.cos(i * 0.73) * aimR * 26 * 10) / 10,
+      aimDy: miss ? null : Math.round(Math.sin(i * 0.73) * aimR * 26 * 10) / 10,
+      jumpDist: 40 + ((i * 53) % 180),
+      jumpTime: 140 + ((i * 37) % 240),
+      peakSpeed: miss ? null : 1400 + ((i * 131) % 900),
+      verdict: miss ? "miss" : Math.abs(e) <= 20 ? "300" : Math.abs(e) <= 60 ? "100" : "50",
+      reason: miss ? "not_reached" : aimR > 0.85 ? "edge" : e > 8 ? "late" : e < -8 ? "early" : "",
+    };
+  });
+  const hits = recent.filter((n) => n.verdict !== "miss");
+  const times = hits.map((n) => n.timingMs ?? 0);
+  const mean = times.length ? times.reduce((a, b) => a + b, 0) / times.length : 0;
+  const variance = times.length
+    ? times.reduce((a, b) => a + (b - mean) * (b - mean), 0) / times.length
+    : 0;
+  const aims = hits.map((n) => n.aimR ?? 0);
+  const aimMean = aims.length ? aims.reduce((a, b) => a + b, 0) / aims.length : 0;
+  const advice: TabletAdvice = {
+    haveArea: true,
+    areaW: 85,
+    areaH: 53,
+    source: "manual",
+    code: "shrink",
+    recW: 78.2,
+    recH: 48.8,
+    deltaPct: -8,
+    speedPressure: 0.42,
+    precisionPressure: 0.24,
+    notes: Math.max(48, errorLog.length),
+    notesNeeded: 40,
+    sessions: 1,
+    lateShare: 0.18,
+    edgeShare: 0.12,
+  };
+  return {
+    source: "demo",
+    active: true,
+    mapName: `${map.artist} - ${map.title} [${map.version}]`,
+    player: "vibecoddd",
+    mods: "NM",
+    score: Math.floor((t / 1000) * 1000),
+    accuracy: 97.5,
+    replayFile: "",
+    win300: 32,
+    win100: 76,
+    win50: 120,
+    notes: Math.max(48, errorLog.length),
+    hits: Math.max(44, hits.length),
+    misses: 2,
+    timingMean: Math.round(mean * 100) / 100,
+    timingSigma: Math.round(Math.sqrt(variance) * 1000) / 1000,
+    ur: Math.round(Math.sqrt(variance) * 1000) / 100,
+    aimMeanR: Math.round(aimMean * 1000) / 1000,
+    aimP90R: Math.round(Math.max(...aims, 0) * 1000) / 1000,
+    lateShare: 0.18,
+    earlyShare: 0.15,
+    edgeShare: 0.12,
+    speedPressure: advice.speedPressure,
+    precisionPressure: advice.precisionPressure,
+    last: recent[recent.length - 1] ?? null,
+    recent,
+    advice,
+  };
+}
+
 function simulate(now: number): Snapshot {
   ensureArt();
   const t = Math.max(0, now - started);
@@ -309,12 +392,13 @@ function simulate(now: number): Snapshot {
     gameState: "playing",
     tick: Math.floor(t / 33),
     map: { ...map, mods },
-    player: { name: "vibecoddd", avatar: avatarData },
+    player: { name: "vibecoddd", uid: 2 },
     gameplay,
     result: null,
     palette: mockPalette(),
     editMode,
     message: null,
+    analyzer: mockAnalyzer(errorLog, now),
   };
 }
 
@@ -385,6 +469,10 @@ export function snapshot(): Snapshot {
 export function media(): MapMedia {
   ensureArt();
   return { key: map.key, bgData, palette: mockPalette() };
+}
+export function getAvatar(_uid: number): string | null {
+  ensureArt();
+  return avatarData;
 }
 export function diag(): Diag {
   return {
