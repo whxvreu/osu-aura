@@ -191,9 +191,14 @@ pub fn summarize(
     }
 }
 
-fn instant_before(now: Instant, play_time: i32, event_time: f64) -> Instant {
-    let back = (play_time as f64 - event_time).max(0.0);
-    now.checked_sub(Duration::from_secs_f64(back / 1000.0))
+/// Converts a map/audio-clock event time into a wall-clock Instant.
+/// `clock_now`/`event_time` are in map time (stable gameplay/audio clock), so
+/// the map-time difference is divided by the speed multiplier to obtain real
+/// elapsed milliseconds (DT 1.5, HT 0.75).
+fn instant_before(now: Instant, clock_now: i32, event_time: f64, speed: f64) -> Instant {
+    let back_map_ms = (clock_now as f64 - event_time).max(0.0);
+    let back_real_ms = beatmap::map_to_real_ms(back_map_ms, speed);
+    now.checked_sub(Duration::from_secs_f64(back_real_ms / 1000.0))
         .unwrap_or(now)
 }
 
@@ -278,8 +283,14 @@ impl AnalyzerSession {
         }
     }
 
-    fn record_miss(&mut self, obj: &HitObject, f: &Feed, rect: Option<&cursor::ClientRect>) {
-        let when = instant_before(f.now, clock_of(f), obj.time_ms);
+    fn record_miss(
+        &mut self,
+        obj: &HitObject,
+        f: &Feed,
+        rect: Option<&cursor::ClientRect>,
+        speed: f64,
+    ) {
+        let when = instant_before(f.now, clock_of(f), obj.time_ms, speed);
         let cursor_pos = rect.and_then(|r| cursor::osu_at(when, r, 60));
         let aim_px = cursor_pos
             .map(|(cx, cy)| ((cx - obj.x) * (cx - obj.x) + (cy - obj.y) * (cy - obj.y)).sqrt());
@@ -329,9 +340,10 @@ impl AnalyzerSession {
         err: f32,
         f: &Feed,
         rect: Option<&cursor::ClientRect>,
+        speed: f64,
     ) {
         let press_time = obj.time_ms + err as f64;
-        let press_instant = instant_before(f.now, clock_of(f), press_time);
+        let press_instant = instant_before(f.now, clock_of(f), press_time, speed);
         let cursor_pos = rect.and_then(|r| cursor::osu_at(press_instant, r, 45));
         let aim_px = cursor_pos
             .map(|(cx, cy)| ((cx - obj.x) * (cx - obj.x) + (cy - obj.y) * (cy - obj.y)).sqrt());
@@ -432,13 +444,13 @@ impl AnalyzerSession {
             let mut idx = self.next_index;
             while idx < map.objects.len() && map.objects[idx].time_ms < lo {
                 let obj = map.objects[idx].clone();
-                self.record_miss(&obj, f, rect_ref);
+                self.record_miss(&obj, f, rect_ref, map.speed);
                 idx += 1;
             }
             self.next_index = idx;
             if idx < map.objects.len() && map.objects[idx].time_ms <= hi {
                 let obj = map.objects[idx].clone();
-                self.record_hit(&map, &obj, e as f32, f, rect_ref);
+                self.record_hit(&map, &obj, e as f32, f, rect_ref, map.speed);
                 self.next_index = idx + 1;
             }
         }
@@ -449,7 +461,7 @@ impl AnalyzerSession {
         while self.next_index < map.objects.len() && map.objects[self.next_index].time_ms < cutoff
         {
             let obj = map.objects[self.next_index].clone();
-            self.record_miss(&obj, f, rect_ref);
+            self.record_miss(&obj, f, rect_ref, map.speed);
             self.next_index += 1;
         }
 
@@ -775,8 +787,17 @@ pub fn demo_for(state: &AppState, tick: u64) -> Analyzer {
 // ----------------------------------------------------------------- commands
 
 #[tauri::command]
-pub fn analyzer_report(state: State<'_, AppState>) -> AnalyzerReport {
-    let area = prefs_area(&state);
+pub async fn analyzer_report(app: AppHandle) -> AnalyzerReport {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        analyzer_report_impl(&state)
+    })
+    .await
+    .unwrap_or_default()
+}
+
+fn analyzer_report_impl(state: &AppState) -> AnalyzerReport {
+    let area = prefs_area(state);
     if state.demo_mode.load(std::sync::atomic::Ordering::Relaxed) {
         let notes = demo_notes(demo_tick());
         let area = area.unwrap_or_else(demo_area);
@@ -795,11 +816,11 @@ pub fn analyzer_report(state: State<'_, AppState>) -> AnalyzerReport {
         .ok()
         .and_then(|g| g.clone());
     if let Some(mut rep) = replay {
-        let adv = advice_fresh(&state, &sess, area.as_ref(), Some(&rep.notes));
+        let adv = advice_fresh(state, &sess, area.as_ref(), Some(&rep.notes));
         apply_advice(&mut rep.summary, &adv);
         return rep;
     }
-    let adv = advice_fresh(&state, &sess, area.as_ref(), None);
+    let adv = advice_fresh(state, &sess, area.as_ref(), None);
     let mut rep = sess.report(area.as_ref());
     apply_advice(&mut rep.summary, &adv);
     rep
@@ -901,9 +922,17 @@ pub fn analyzer_use_live(state: State<'_, AppState>) -> Analyzer {
 }
 
 /// Analyzes the newest replay for the current beatmap (results screen button).
-/// The frontend opens the analyzer panel itself.
+/// Runs off the main/UI thread because it may decompress LZMA and scan the
+/// songs folder / hash `.osu` files for the MD5.
 #[tauri::command]
-pub fn analyze_latest_replay(state: State<'_, AppState>) -> Result<AnalyzerReport, String> {
+pub async fn analyze_latest_replay(app: AppHandle) -> Result<AnalyzerReport, String> {
+    tauri::async_runtime::spawn_blocking(move || analyze_latest_replay_impl(&app))
+        .await
+        .map_err(|e| format!("analyze replay task: {e}"))?
+}
+
+fn analyze_latest_replay_impl(app: &AppHandle) -> Result<AnalyzerReport, String> {
+    let state = app.state::<AppState>();
     let osu_dir = crate::hub::discover_osu_dir().ok_or_else(|| "osu_dir_not_found".to_string())?;
     let songs_dir = state
         .songs_dir
@@ -931,17 +960,29 @@ pub fn analyze_latest_replay(state: State<'_, AppState>) -> Result<AnalyzerRepor
 }
 
 #[tauri::command]
-pub fn detect_tablet_area(state: State<'_, AppState>) -> DetectResult {
-    let res = tablet::detect();
-    if let Some(found) = &res.found {
-        {
-            if let Ok(mut prefs) = state.prefs.lock() {
-                prefs.tablet_area = Some(found.clone());
+pub async fn detect_tablet_area(app: AppHandle) -> DetectResult {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let res = tablet::detect();
+        if let Some(found) = &res.found {
+            {
+                if let Ok(mut prefs) = state.prefs.lock() {
+                    prefs.tablet_area = Some(found.clone());
+                }
             }
+            state.save_prefs();
         }
-        state.save_prefs();
-    }
-    res
+        res
+    })
+    .await
+    .unwrap_or_else(|_| DetectResult {
+        found: None,
+        probes: vec![crate::model::DetectProbe {
+            name: "tablet".into(),
+            ok: false,
+            detail: "detect task failed".into(),
+        }],
+    })
 }
 
 #[tauri::command]
@@ -996,9 +1037,10 @@ mod tests {
         assert!((m.radius - (54.4 - 4.48 * 4.0)).abs() < 0.01);
         assert_eq!(m.objects[1].kind, beatmap::ObjKind::Slider);
 
-        // DT compresses the real clock by 1.5.
+        // DT/HT do not rescale the map-time timeline (replay frames are in map time).
         let dt = beatmap::parse(&path, 64).unwrap();
-        assert!((dt.objects[0].time_ms - 1000.0 / 1.5).abs() < 0.01);
+        assert!((dt.objects[0].time_ms - 1000.0).abs() < 0.01);
+        assert!((dt.speed - 1.5).abs() < 1e-9);
         // HR raises OD to 10 (capped): 300 window becomes 20 ms.
         let hr = beatmap::parse(&path, 16).unwrap();
         assert!((hr.win300 - 20.0).abs() < 0.01);
@@ -1156,6 +1198,69 @@ mod tests {
             );
             break;
         }
+    }
+
+    #[test]
+    fn instant_before_scales_map_time_by_speed() {
+        let now = Instant::now();
+        // 500 map-ms before now: DT (1.5) is ~333.3 real ms, HT (0.75) ~666.7 ms.
+        let dt = instant_before(now, 2000, 1500.0, 1.5);
+        let ht = instant_before(now, 2000, 1500.0, 0.75);
+        let dt_back = now.duration_since(dt).as_secs_f64() * 1000.0;
+        let ht_back = now.duration_since(ht).as_secs_f64() * 1000.0;
+        assert!((dt_back - 333.333).abs() < 2.0, "dt_back={dt_back}");
+        assert!((ht_back - 666.667).abs() < 2.0, "ht_back={ht_back}");
+    }
+
+    #[test]
+    fn live_dt_session_uses_map_time_objects() {
+        let path = temp_map(
+            "dt_session",
+            "osu file format v14\n[General]\nMode: 0\n[Difficulty]\nCircleSize: 4\nOverallDifficulty: 8\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
+        );
+        let songs = path.parent().unwrap().parent().unwrap().to_path_buf();
+        let folder = path
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        let osu_file = path.file_name().unwrap().to_string_lossy().to_string();
+        let mut sess = AnalyzerSession::default();
+        let base = Instant::now();
+        let mut errors: Vec<i32> = Vec::new();
+        for (pt, push, now) in [
+            (900, None, base),
+            (
+                1000,
+                Some(5),
+                base + Duration::from_millis(5),
+            ),
+        ] {
+            if let Some(e) = push {
+                errors.push(e);
+            }
+            let f = Feed {
+                playing: true,
+                play_time: pt,
+                audio_time: None,
+                retries: 0,
+                mods: 64, // DT
+                folder: &folder,
+                osu_file: &osu_file,
+                map_md5: "",
+                map_title: "Test DT",
+                songs_dir: &songs,
+                hit_errors: &errors,
+                now,
+                pid: 0,
+            };
+            sess.handle(&f);
+        }
+        assert_eq!(sess.notes.len(), 1);
+        assert!((sess.notes[0].time_ms - 1000.0).abs() < 0.1);
+        assert_eq!(sess.notes[0].verdict, "300");
     }
 
     #[test]

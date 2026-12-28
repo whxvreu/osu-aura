@@ -9,8 +9,26 @@ use std::sync::{Mutex, Once, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const RING_CAP: usize = 2048; // ~8 s at 4 ms cadence
+const RING_CAP: usize = 8192; // ~32 s at 4 ms cadence (or longer on coarser timers)
 const CADENCE_MS: u64 = 4;
+const BETWEEN_CAP: usize = 4096;
+
+#[cfg(windows)]
+fn boost_timer_resolution() {
+    // Windows' default scheduler granularity can make `sleep(4ms)` take ~15ms.
+    // Raising the timer resolution for this process lets the sampler approach
+    // its nominal cadence; actual sample timing is still recorded per sample.
+    #[link(name = "winmm")]
+    unsafe extern "system" {
+        fn timeBeginPeriod(u_period: u32) -> u32;
+    }
+    unsafe {
+        let _ = timeBeginPeriod(1);
+    }
+}
+
+#[cfg(not(windows))]
+fn boost_timer_resolution() {}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Sample {
@@ -36,10 +54,13 @@ fn ring() -> &'static Mutex<VecDeque<Sample>> {
 
 pub fn spawn() {
     STARTED.call_once(|| {
+        boost_timer_resolution();
         let _ = thread::Builder::new()
             .name("aura-cursor".into())
             .spawn(|| {
                 let ring = ring();
+                let cadence = Duration::from_millis(CADENCE_MS);
+                let mut next = Instant::now();
                 loop {
                     if let Ok(mut r) = ring.lock() {
                         r.push_back(read_cursor());
@@ -47,7 +68,15 @@ pub fn spawn() {
                             r.pop_front();
                         }
                     }
-                    thread::sleep(Duration::from_millis(CADENCE_MS));
+                    next += cadence;
+                    let now = Instant::now();
+                    if next > now {
+                        thread::sleep(next - now);
+                    } else {
+                        // Fell behind (system stall): restart the schedule
+                        // instead of trying to catch up in a busy loop.
+                        next = now;
+                    }
                 }
             });
     });
@@ -119,11 +148,11 @@ pub fn between(from: Instant, to: Instant) -> Vec<Sample> {
     };
     let mut out: Vec<Sample> = r
         .iter()
-        .filter(|s| s.t >= from && s.t <= to && s.x != i32::MIN)
+        .filter(|s| s.t >= from && s.t <= to && s.x != i32::MIN && s.y != i32::MIN)
         .copied()
         .collect();
-    if out.len() > 512 {
-        let keep = 512;
+    if out.len() > BETWEEN_CAP {
+        let keep = BETWEEN_CAP;
         out = out[out.len() - keep..].to_vec();
     }
     out
@@ -260,5 +289,28 @@ pub fn push_test_sample(t: Instant, x: i32, y: i32) {
 pub fn clear_test() {
     if let Ok(mut r) = ring().lock() {
         r.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nearest_and_between_respect_windows() {
+        clear_test();
+        let base = Instant::now();
+        push_test_sample(base + Duration::from_millis(10), 100, 100);
+        push_test_sample(base + Duration::from_millis(14), 110, 100);
+        push_test_sample(base + Duration::from_millis(18), 120, 100);
+        let target = base + Duration::from_millis(15);
+        let s = nearest(target, 3).expect("nearest sample");
+        assert_eq!((s.x, s.y), (110, 100));
+        assert!(nearest(target, 0).is_none()); // no sample exactly at 15ms
+        let range = between(base + Duration::from_millis(12), base + Duration::from_millis(18));
+        assert_eq!(range.len(), 2);
+        assert_eq!(range[0].x, 110);
+        assert_eq!(range[1].x, 120);
+        clear_test();
     }
 }

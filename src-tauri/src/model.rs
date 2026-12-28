@@ -150,7 +150,9 @@ pub struct DetectResult {
 #[serde(default, rename_all = "camelCase")]
 pub struct AnalyzerNote {
     pub index: u32,
-    /// Object time on the real gameplay clock (mods applied), milliseconds.
+    /// Object time on the map/audio gameplay clock, milliseconds.
+    /// DT/HT do not rescale object/replay times; they change how fast map time
+    /// advances relative to wall-clock time.
     pub time_ms: f64,
     pub kind: String,
     pub x: f32,

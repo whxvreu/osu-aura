@@ -582,10 +582,15 @@ fn track_nearest(track: &[(f64, f32, f32)], t: f64, max_dt: f64) -> Option<(f32,
     best.map(|b| b.1)
 }
 
-fn peak_between(track: &[(f64, f32, f32)], from: f64, to: f64) -> Option<f32> {
+fn peak_between(track: &[(f64, f32, f32)], from: f64, to: f64, speed: f64) -> Option<f32> {
     if to <= from || track.len() < 2 {
         return None;
     }
+    let speed = if speed.is_finite() && speed > 0.0 {
+        speed
+    } else {
+        1.0
+    };
     let start = track.partition_point(|p| p.0 < from);
     let mut peak = 0.0f32;
     let mut prev: Option<(f64, f32, f32)> = None;
@@ -596,7 +601,8 @@ fn peak_between(track: &[(f64, f32, f32)], from: f64, to: f64) -> Option<f32> {
         }
         count += 1;
         if let Some((pt, px, py)) = prev {
-            let dt = (p.0 - pt) / 1000.0;
+            // Track times are in map time; convert to real seconds for velocity.
+            let dt = ((p.0 - pt) / 1000.0) / speed;
             if dt >= 0.001 && dt < 0.5 {
                 let dx = p.1 - px;
                 let dy = p.2 - py;
@@ -718,7 +724,7 @@ pub fn analyze_frames(
             let aim_px = (dx * dx + dy * dy).sqrt();
             let aim_r = aim_px / obj.radius.max(1.0);
             let peak = prev_time
-                .map(|pt| peak_between(&track, pt, p.t))
+                .map(|pt| peak_between(&track, pt, p.t, map.speed))
                 .unwrap_or(None);
             let verdict = map.judge(obj.kind, err).unwrap_or("miss");
             let err_f = err as f32;
@@ -1028,6 +1034,30 @@ mod tests {
         let edge_frames = parse_frames(edge_raw, 0.0);
         let ce = analyze_frames(&edge_frames, &cm, "c");
         assert_eq!(ce[0].verdict, "100");
+    }
+
+    #[test]
+    fn dt_replay_frames_share_map_time_with_objects() {
+        // Replay frames are recorded in map time: DT at 60 fps gives ~25 ms
+        // frame deltas, HT ~12.5 ms. Objects must not be divided by speed.
+        let map_path = temp_map(
+            "dt",
+            "osu file format v14\n[General]\nMode: 0\n[Difficulty]\nCircleSize: 4\nOverallDifficulty: 8\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
+        );
+        let map = beatmap::parse(&map_path, 64).unwrap(); // DT
+        assert!((map.objects[0].time_ms - 1000.0).abs() < 1e-6);
+        // 25 ms DT frame cadence in map time; press on the object at 1000 ms.
+        let mut raw = String::from("0|256|192|0");
+        for i in 1..=42 {
+            let keys = if i == 40 { 1 } else { 0 };
+            raw.push_str(&format!(",25|256|192|{keys}"));
+        }
+        let frames = parse_frames(raw.as_bytes(), 0.0);
+        assert!((frames[40].time_ms - 1000.0).abs() < 1e-6);
+        let notes = analyze_frames(&frames, &map, "dt");
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].verdict, "300");
+        assert!(notes[0].timing_ms.unwrap().abs() < 0.01);
     }
 
     #[test]

@@ -19,7 +19,12 @@ impl ObjKind {
 
 #[derive(Clone, Debug)]
 pub struct HitObject {
-    /// Start time on the real gameplay clock (after mods/speed), milliseconds.
+    /// Start time on the map/audio clock (stable gameplay clock), milliseconds.
+    /// Speed mods do not rescale this timeline: DT/HT change how fast map time
+    /// elapses in real time, and replay frame deltas are recorded in this same
+    /// map-time domain (empirically: ~25 ms per frame with DT, ~12.5 ms with HT
+    /// at 60 fps). Real-time conversions are done only where wall-clock Instant
+    /// alignment is needed (live cursor sampling, movement speed).
     pub time_ms: f64,
     /// Centre in osu! playfield pixels (512 x 384).
     pub x: f32,
@@ -106,26 +111,46 @@ pub fn effective_cs(cs: f32, mods: u32) -> f32 {
     }
 }
 
-/// Stable's osu!standard hit windows in real time:
+/// Stable's osu!standard hit windows on the map/audio clock:
 ///   base300 = 80 - 6*OD, base100 = 140 - 8*OD, base50 = 200 - 10*OD
-/// Speed mods keep OD but make the real-time window `base / speed`.
-/// Stable considers a hit inside when `|hit error| < round(half_window)`
-/// (osu! wiki, Overall difficulty); to avoid float boundary issues we expose
-/// the rounded integer threshold and compare with a strict `<`.
+/// These map-time half-windows are what hit errors from stable/replay frames
+/// are expressed in. Speed mods do not change OD; they only make map time run
+/// faster/slower in real time (so the real-time window is `map_window / speed`;
+/// e.g. DT 1.5 makes it ~33% shorter in wall-clock ms). Stable considers a hit
+/// inside when `|hit error| < round(half_window)` (osu! wiki, Overall
+/// difficulty), so we expose rounded integer thresholds and compare strictly.
 ///
 /// NOTE: empirical verification against the running osu!stable build is still
 /// required; see ANALYZER_AUDIT.md test plan.
-pub fn stable_windows(od_eff: f32, speed: f64) -> (f32, f32, f32) {
+pub fn stable_windows(od_eff: f32) -> (f32, f32, f32) {
     let od = od_eff.clamp(0.0, 10.0) as f64;
+    let w300 = (80.0 - 6.0 * od).round().max(1.0);
+    let w100 = (140.0 - 8.0 * od).round().max(w300 + 1.0);
+    let w50 = (200.0 - 10.0 * od).round().max(w100 + 1.0);
+    (w300 as f32, w100 as f32, w50 as f32)
+}
+
+/// Real-time (wall-clock) half-window corresponding to a map-time window.
+/// Exposed for UI/diagnostics; judgements compare map-time errors to map-time
+/// windows directly.
+pub fn real_time_window_ms(map_window_ms: f32, speed: f64) -> f64 {
     let speed = if speed.is_finite() && speed > 0.0 {
         speed
     } else {
         1.0
     };
-    let w300 = ((80.0 - 6.0 * od) / speed).round().max(1.0);
-    let w100 = ((140.0 - 8.0 * od) / speed).round().max(w300 + 1.0);
-    let w50 = ((200.0 - 10.0 * od) / speed).round().max(w100 + 1.0);
-    (w300 as f32, w100 as f32, w50 as f32)
+    map_window_ms as f64 / speed
+}
+
+/// Converts a map-time interval (ms) into real elapsed milliseconds for the
+/// given speed multiplier (DT/NC 1.5, HT 0.75).
+pub fn map_to_real_ms(map_ms: f64, speed: f64) -> f64 {
+    let speed = if speed.is_finite() && speed > 0.0 {
+        speed
+    } else {
+        1.0
+    };
+    map_ms / speed
 }
 
 /// Stable excludes a value equal to the threshold (`|err| < window`).
@@ -267,13 +292,12 @@ pub fn parse(path: &Path, mods: u32) -> Option<ParsedMap> {
     let eff_cs = effective_cs(cs, mods);
     let eff_od = effective_od(od, mods);
     let radius = radius_for_cs(eff_cs);
-    let (win300, win100, win50) = stable_windows(eff_od, speed);
-    let timing_offset_raw = if format_version < 5 {
+    let (win300, win100, win50) = stable_windows(eff_od);
+    let timing_offset_ms = if format_version < 5 {
         EARLY_VERSION_TIMING_OFFSET_MS
     } else {
         0.0
     };
-    let timing_offset_ms = timing_offset_raw / speed;
 
     raw_objects.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     let mut objects: Vec<HitObject> = Vec::with_capacity(raw_objects.len());
@@ -282,7 +306,7 @@ pub fn parse(path: &Path, mods: u32) -> Option<ParsedMap> {
             continue;
         }
         objects.push(HitObject {
-            time_ms: (time + timing_offset_raw) / speed,
+            time_ms: time + timing_offset_ms,
             x,
             y,
             kind,
@@ -350,21 +374,28 @@ mod tests {
     }
 
     #[test]
-    fn mods_speed_scale_windows_and_od() {
+    fn mods_od_and_map_time_semantics() {
         let body = BASE;
         let dir = std::env::temp_dir().join(format!("aura_beatmap_mods_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("t.osu");
         std::fs::write(&path, body).unwrap();
 
-        // DT: windows 1.5x shorter in real time; object times divided by 1.5.
+        // DT/HT change real-time speed, not object times or map-time windows.
+        // (Replay frames are in map time: ~25 ms/frame DT, ~12.5 ms HT at 60 fps.)
         let dt = parse(&path, MOD_DOUBLE_TIME).unwrap();
-        assert!((dt.objects[0].time_ms - 1000.0 / 1.5).abs() < 1e-6);
-        assert_eq!((dt.win300, dt.win100, dt.win50), (21.0, 51.0, 80.0));
-        // HT: windows 1.333x larger; objects divided by 0.75.
+        assert!((dt.objects[0].time_ms - 1000.0).abs() < 1e-6);
+        assert_eq!((dt.win300, dt.win100, dt.win50), (32.0, 76.0, 120.0));
+        assert!((dt.speed - 1.5).abs() < 1e-9);
+        // Real-time window is map-time / speed (~33% shorter for DT).
+        assert!((real_time_window_ms(dt.win300, dt.speed) - 32.0 / 1.5).abs() < 1e-6);
+        assert!((map_to_real_ms(150.0, dt.speed) - 100.0).abs() < 1e-6);
+
         let ht = parse(&path, MOD_HALF_TIME).unwrap();
-        assert!((ht.objects[0].time_ms - 1000.0 / 0.75).abs() < 1e-6);
-        assert_eq!((ht.win300, ht.win100, ht.win50), (43.0, 101.0, 160.0));
+        assert!((ht.objects[0].time_ms - 1000.0).abs() < 1e-6);
+        assert_eq!((ht.win300, ht.win100, ht.win50), (32.0, 76.0, 120.0));
+        assert!((ht.speed - 0.75).abs() < 1e-9);
+
         // HR: OD 8*1.4 -> capped 10; 300 = 20, 100 = 60, 50 = 100.
         let hr = parse(&path, MOD_HARD_ROCK).unwrap();
         assert_eq!((hr.win300, hr.win100, hr.win50), (20.0, 60.0, 100.0));
