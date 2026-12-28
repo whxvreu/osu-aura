@@ -7,3 +7,9 @@ src-tauri/icons/ios/
 *.log
 *.exe
 AGENTS.md
+
+# internal agent/audit docs (kept locally, not on GitHub)
+/ANALYZER_2_0_SPEC.md
+/ANALYZER_AUDIT.md
+/ANALYZER_METRICS.md
+/OPTIMIZATION_PLAN.md
