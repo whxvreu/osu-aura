@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 fn default_true() -> bool {
     true
@@ -61,6 +61,9 @@ pub struct AppState {
     pub edit_mode: AtomicBool,
     pub prefs: Mutex<Prefs>,
     pub prefs_path: Mutex<PathBuf>,
+    /// Widget layout/profiles JSON persisted in the app config dir so updates
+    /// that wipe WebView localStorage do not reset widget positions.
+    pub layout_path: PathBuf,
     pub avatar: Mutex<Option<(u32, String)>>,
     /// UID resolved from the local osu! username (when no UID is configured).
     pub auto_uid: Mutex<Option<(String, u32)>>,
@@ -120,6 +123,7 @@ impl AppState {
             edit_mode: AtomicBool::new(false),
             prefs: Mutex::new(prefs),
             prefs_path: Mutex::new(prefs_path),
+            layout_path: config_dir.join("layout.json"),
             avatar: Mutex::new(None),
             auto_uid: Mutex::new(None),
             latest: Mutex::new(Arc::new(Snapshot::default())),
@@ -143,6 +147,7 @@ impl AppState {
     }
 
     pub fn save_prefs(&self) {
+        // (layout is stored separately via load_layout/save_layout)
         let prefs = self.prefs.lock().map(|p| p.clone()).unwrap_or_default();
         if let Ok(path) = self.prefs_path.lock().map(|p| p.clone()) {
             if let Some(parent) = path.parent() {
@@ -153,6 +158,38 @@ impl AppState {
             }
         }
     }
+}
+
+/// Reads persisted widget layout/profiles JSON from the app config dir.
+#[tauri::command]
+pub fn load_layout(state: State<'_, AppState>) -> Option<String> {
+    let text = fs::read_to_string(&state.layout_path).ok()?;
+    if text.trim().is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+/// Persists widget layout/profiles JSON atomically in the app config dir.
+#[tauri::command]
+pub fn save_layout(state: State<'_, AppState>, data: String) -> Result<(), String> {
+    if data.len() > 4 * 1024 * 1024 {
+        return Err("too_large".into());
+    }
+    let v: serde_json::Value =
+        serde_json::from_str(&data).map_err(|_| "invalid_json".to_string())?;
+    let path = &state.layout_path;
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let bytes = serde_json::to_vec(&v).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    if fs::write(&tmp, &bytes).is_ok() && fs::rename(&tmp, path).is_ok() {
+        return Ok(());
+    }
+    let _ = fs::remove_file(&tmp);
+    fs::write(path, &bytes).map_err(|e| e.to_string())
 }
 
 /// Cached osu! install directory (once found it never changes during a session).

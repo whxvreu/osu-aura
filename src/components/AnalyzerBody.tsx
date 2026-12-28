@@ -24,6 +24,7 @@ import type {
 const EMPTY_CURSOR_TRACK: CursorPoint[] = [];
 const EMPTY_CLICKS: ClickEvent[] = [];
 import { AnalyzerTimeline } from "./AnalyzerTimeline";
+import { AnalyzerTraits } from "./AnalyzerTraits";
 import { AnalyzerViz } from "./AnalyzerViz";
 
 const RU = {
@@ -105,6 +106,7 @@ const RU = {
   table: "Ошибки по нотам",
   vizTab: "Визуализация",
   tableTab: "Таблица",
+  traitsTab: "Характеристики",
   filterAll: "Все",
   filterMiss: "Промахи",
   filterLate: "Поздние",
@@ -209,6 +211,7 @@ const EN: typeof RU = {
   table: "Per-note errors",
   vizTab: "Visualizer",
   tableTab: "Table",
+  traitsTab: "Traits",
   filterAll: "All",
   filterMiss: "Misses",
   filterLate: "Late",
@@ -235,7 +238,7 @@ const EN: typeof RU = {
 };
 
 type Filter = "all" | "miss" | "late" | "early" | "edge";
-type View = "viz" | "table";
+type View = "viz" | "table" | "traits";
 
 function fmtClock(ms: number): string {
   const total = Math.max(0, Math.round(ms / 1000));
@@ -568,6 +571,19 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
     ["edge", T.filterEdge],
   ];
 
+  const timelineNode =
+    notes.length > 0 ? (
+      <AnalyzerTimeline
+        notes={notes}
+        resetKey={timelineKey}
+        seek={seek}
+        followEnd={!isHistory && source !== "replay"}
+        onActiveIndex={onTimelineActive}
+        onTime={onTimelineTime}
+        lang={lang}
+      />
+    ) : null;
+
   return (
     <div className={`anwin__body ${variant === "island" ? "an-body--island" : ""}`}>
       <aside className="anwin__side">
@@ -866,23 +882,13 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
             </button>
           ))}
         </div>
-        {notes.length > 0 && (
-          <AnalyzerTimeline
-            notes={notes}
-            resetKey={timelineKey}
-            seek={seek}
-            followEnd={!isHistory && source !== "replay"}
-            onActiveIndex={onTimelineActive}
-            onTime={onTimelineTime}
-            lang={lang}
-          />
-        )}
+        {view !== "viz" && timelineNode}
         <div className="an-toolbar">
           <div className="an-toolbar__row">
             <div className="an-toolbar__title">
-              {T.table}
+              {view === "traits" ? T.traitsTab : T.table}
               <span className="an-toolbar__count">
-                {view === "viz" ? notes.length : filtered.length}
+                {view === "table" ? filtered.length : notes.length}
               </span>
             </div>
             <div className="an-viewswitch" role="tablist" aria-label={T.vizTab}>
@@ -903,6 +909,15 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
                 onClick={() => setView("table")}
               >
                 {T.tableTab}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === "traits"}
+                className={`an-viewbtn ${view === "traits" ? "is-active" : ""}`}
+                onClick={() => setView("traits")}
+              >
+                {T.traitsTab}
               </button>
             </div>
             <button type="button" className="an-btn an-btn--ghost an-toolbar__reset" onClick={() => void onReset()}>
@@ -938,6 +953,21 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
                 cursorTrack={report.cursorTrack ?? EMPTY_CURSOR_TRACK}
                 clicks={report.clicks ?? EMPTY_CLICKS}
                 clicksSource={report.clicksSource ?? ""}
+                timeline={timelineNode}
+              />
+            ) : (
+              <div className="an-empty">{T.noNotes}</div>
+            )}
+          </div>
+        ) : view === "traits" ? (
+          <div className="an-view">
+            {report && summary ? (
+              <AnalyzerTraits
+                notes={notes}
+                summary={summary}
+                clicks={report.clicks ?? EMPTY_CLICKS}
+                clicksSource={report.clicksSource ?? ""}
+                lang={lang}
               />
             ) : (
               <div className="an-empty">{T.noNotes}</div>

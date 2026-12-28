@@ -539,6 +539,20 @@ export async function analyzeReplayBytes(
   return invoke<AnalyzerReport>("analyze_replay_bytes", { dataB64, fileName });
 }
 
+export async function loadLayout(): Promise<string | null> {
+  if (!IS_TAURI) return null;
+  try {
+    return await invoke<string | null>("load_layout");
+  } catch {
+    return null;
+  }
+}
+
+export async function saveLayout(data: string): Promise<void> {
+  if (!IS_TAURI) return;
+  await invoke("save_layout", { data });
+}
+
 export async function useLiveAnalyzer(): Promise<AnalyzerSummary> {
   if (!IS_TAURI) return mock.snapshot().analyzer;
   return invoke<AnalyzerSummary>("analyzer_use_live");
@@ -565,6 +579,8 @@ export async function hideAnalyzer(): Promise<void> {
 export const api = {
   getSnapshot,
   getDiag,
+  loadLayout,
+  saveLayout,
   getAvatar,
   onAvatar,
   getMedia,

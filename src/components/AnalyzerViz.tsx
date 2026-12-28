@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { signed } from "../analyzerText";
 import { dict, type Lang } from "../i18n";
 import type { AnalyzerNote, AnalyzerSummary, ClickEvent, CursorPoint } from "../types";
@@ -894,6 +895,7 @@ export function AnalyzerViz({
   cursorTrack = [],
   clicks = [],
   clicksSource = "",
+  timeline = null,
 }: {
   notes: AnalyzerNote[];
   summary: AnalyzerSummary;
@@ -903,6 +905,7 @@ export function AnalyzerViz({
   cursorTrack?: CursorPoint[];
   clicks?: ClickEvent[];
   clicksSource?: string;
+  timeline?: ReactNode;
 }) {
   const T = dict(lang, RU, EN);
   const [fieldMode, setFieldMode] = useState<"game" | "aim">("game");
@@ -984,6 +987,7 @@ export function AnalyzerViz({
           ) : (
             aimEl
           )}
+          {timeline && <div className="an-viz__timeline">{timeline}</div>}
         </div>
 
         <div className="an-viz__block an-viz__side">

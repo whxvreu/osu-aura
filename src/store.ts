@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { IS_TAURI, saveLayout } from "./api";
 import { EMPTY_SNAPSHOT, type MapMedia, type Snapshot } from "./types";
 
 interface AppStore {
@@ -173,6 +174,13 @@ export function clampRect(id: WidgetId, r: Rect, size: Size, w: number, h: numbe
 const STORAGE_KEY = "osu-aura.layout.v1";
 const PROFILES_KEY = "osu-aura.profiles.v1";
 
+// Widget layout coordinates belong to the full-screen overlay window. Other
+// windows (launcher 620x720, analyzer) share the same localStorage/config file
+// but must not clamp/reset widget positions to their own smaller viewport.
+const IS_OVERLAY_VIEW =
+  typeof window !== "undefined" &&
+  !new URLSearchParams(window.location.search).get("view");
+
 interface LayoutData {
   pos: Record<WidgetId, Rect>;
   size: Record<WidgetId, Size>;
@@ -330,23 +338,39 @@ function loadProfiles(w: number, h: number, current: LayoutData): ProfilesState 
 
 function saveBase(s: LayoutState) {
   try {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        pos: s.pos,
-        size: s.size,
-        visible: s.visible,
-        snapGrid: s.snapGrid,
-        glow: s.glow,
-        holdMs: s.holdMs,
-        panelW: s.panelW,
-        panelH: s.panelH,
-        lang: s.lang,
-      }),
-    );
+    let base: Record<string, unknown> = {
+      pos: s.pos,
+      size: s.size,
+      visible: s.visible,
+      snapGrid: s.snapGrid,
+      glow: s.glow,
+      holdMs: s.holdMs,
+      panelW: s.panelW,
+      panelH: s.panelH,
+      lang: s.lang,
+    };
+    if (!IS_OVERLAY_VIEW) {
+      // Launcher/analyzer only change global prefs (lang, holdMs); preserve the
+      // stored widget layout instead of writing their own clamped coordinates.
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      try {
+        const prev = JSON.parse(raw) as Partial<LayoutState>;
+        base = {
+          ...base,
+          pos: prev.pos ?? base.pos,
+          size: prev.size ?? base.size,
+          visible: prev.visible ?? base.visible,
+        };
+      } catch {
+        return;
+      }
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(base));
   } catch {
     // storage unavailable
   }
+  scheduleLayoutBackendSave();
 }
 
 function saveProfiles(profiles: Record<string, ProfileData>, order: string[], activeId: string) {
@@ -358,6 +382,120 @@ function saveProfiles(profiles: Record<string, ProfileData>, order: string[], ac
   } catch {
     // storage unavailable
   }
+  scheduleLayoutBackendSave();
+}
+
+/// Combined layout + profiles persisted to `%APPDATA%/<id>/layout.json` via the
+/// backend. WebView localStorage lives in `%LOCALAPPDATA%/<id>/EBWebView`,
+/// which NSIS updates can wipe; the config-dir file survives updates.
+function buildLayoutBundle(): string | null {
+  try {
+    const baseRaw = localStorage.getItem(STORAGE_KEY);
+    const profRaw = localStorage.getItem(PROFILES_KEY);
+    if (!baseRaw && !profRaw) return null;
+    const base = baseRaw ? JSON.parse(baseRaw) : null;
+    const profiles = profRaw ? JSON.parse(profRaw) : null;
+    return JSON.stringify({ version: 1, savedAt: Date.now(), base, profiles });
+  } catch {
+    return null;
+  }
+}
+
+let layoutSyncTimer: number | null = null;
+
+function scheduleLayoutBackendSave() {
+  if (!IS_TAURI || typeof window === "undefined") return;
+  if (layoutSyncTimer != null) window.clearTimeout(layoutSyncTimer);
+  layoutSyncTimer = window.setTimeout(() => {
+    layoutSyncTimer = null;
+    const data = buildLayoutBundle();
+    if (data) void saveLayout(data).catch(() => {});
+  }, 80);
+}
+
+/// Cancels a pending debounce and writes immediately (used on startup and page
+/// hide so a quick close/update cannot lose the latest layout).
+export function flushLayoutNow() {
+  if (!IS_TAURI || typeof window === "undefined") return;
+  if (layoutSyncTimer != null) {
+    window.clearTimeout(layoutSyncTimer);
+    layoutSyncTimer = null;
+  }
+  const data = buildLayoutBundle();
+  if (data) void saveLayout(data).catch(() => {});
+}
+
+/// Restores layout/profiles from the backend bundle into localStorage and the
+/// live store (called before the first React render).
+export function hydrateLayout(raw: string): boolean {
+  try {
+    const parsed = JSON.parse(raw) as { base?: Partial<LayoutState>; profiles?: StoredProfiles };
+    if (!parsed || typeof parsed !== "object") return false;
+    if (parsed.base && typeof parsed.base === "object") {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed.base));
+    }
+    if (parsed.profiles && typeof parsed.profiles === "object") {
+      localStorage.setItem(PROFILES_KEY, JSON.stringify(parsed.profiles));
+    }
+    const w =
+      typeof window !== "undefined"
+        ? IS_OVERLAY_VIEW
+          ? window.innerWidth
+          : 100000
+        : 1920;
+    const h =
+      typeof window !== "undefined"
+        ? IS_OVERLAY_VIEW
+          ? window.innerHeight
+          : 100000
+        : 1080;
+    const stored = loadStored(w, h);
+    const profilesState = loadProfiles(w, h, {
+      pos: stored.pos,
+      size: stored.size,
+      visible: stored.visible,
+    });
+    const active = profilesState.profiles[profilesState.activeProfile];
+    useLayout.setState({
+      ...stored,
+      pos: active.pos,
+      size: active.size,
+      visible: active.visible,
+      ...profilesState,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/// Creates the backend layout file from current state on first run (when no
+/// file exists yet) so subsequent updates have something to restore.
+export function exportLayoutNow() {
+  if (!IS_TAURI || typeof window === "undefined" || !IS_OVERLAY_VIEW) return;
+  const s = useLayout.getState();
+  if (!localStorage.getItem(STORAGE_KEY)) {
+    saveBase(s);
+  }
+  const prev = s.profiles[s.activeProfile];
+  const profiles = {
+    ...s.profiles,
+    [s.activeProfile]: {
+      name: prev?.name ?? "Профиль",
+      pos: s.pos,
+      size: s.size,
+      visible: s.visible,
+    },
+  };
+  if (!localStorage.getItem(PROFILES_KEY)) {
+    saveProfiles(profiles, s.profileOrder, s.activeProfile);
+  }
+  flushLayoutNow();
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", flushLayoutNow);
+  window.addEventListener("beforeunload", flushLayoutNow);
 }
 
 function newProfileId(): string {
@@ -386,8 +524,18 @@ interface LayoutStore extends LayoutState, ProfilesState {
 }
 
 function initial(): LayoutState & ProfilesState {
-  const w = typeof window !== "undefined" ? window.innerWidth : 1920;
-  const h = typeof window !== "undefined" ? window.innerHeight : 1080;
+  const w =
+    typeof window !== "undefined"
+      ? IS_OVERLAY_VIEW
+        ? window.innerWidth
+        : 100000
+      : 1920;
+  const h =
+    typeof window !== "undefined"
+      ? IS_OVERLAY_VIEW
+        ? window.innerHeight
+        : 100000
+      : 1080;
   const stored = loadStored(w, h);
   const profilesState = loadProfiles(w, h, {
     pos: stored.pos,
