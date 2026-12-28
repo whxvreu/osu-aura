@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>osu! Aura — Dynamic Island overlay for osu!standard</title>
+  <meta name="description" content="osu! Aura — a Dynamic Island-style overlay for osu!standard with live PP, widgets, beatmap search, profiles, rankings, chat, Discord Rich Presence and Analyzer 2.0." />
+  <link rel="icon" href="assets/aura-logo.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true">
+    <div class="orb orb-a"></div>
+    <div class="orb orb-b"></div>
+    <div class="orb orb-c"></div>
+    <div class="grid-overlay"></div>
+  </div>
+
+  <header class="nav">
+    <a class="brand" href="#top" aria-label="osu! Aura">
+      <img src="assets/aura-logo.png" alt="" />
+      <span>osu! Aura</span>
+    </a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="#features" data-i="nav_features">Features</a>
+      <a href="#analyzer" data-i="nav_analyzer">Analyzer</a>
+      <a href="#screens" data-i="nav_screens">Screenshots</a>
+      <a href="#download" data-i="nav_download">Download</a>
+    </nav>
+    <div class="nav-right">
+      <a class="gh-link" href="https://github.com/whxvreu/osu-aura" target="_blank" rel="noopener">★ GitHub</a>
+      <div class="lang-wrap">
+        <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm6.9 6h-2.95a15.6 15.6 0 0 0-1.4-3.62A8.03 8.03 0 0 1 18.9 8ZM12 4.1c.8 1.12 1.44 2.4 1.9 3.9h-3.8c.46-1.5 1.1-2.78 1.9-3.9ZM4.26 14a8.1 8.1 0 0 1 0-4h3.38a16.6 16.6 0 0 0 0 4H4.26Zm.84 2h2.95c.34 1.32.82 2.55 1.4 3.62A8.03 8.03 0 0 1 5.1 16Zm2.95-8H5.1a8.03 8.03 0 0 1 4.35-3.62A15.6 15.6 0 0 0 8.05 8ZM12 19.9c-.8-1.12-1.44-2.4-1.9-3.9h3.8c-.46 1.5-1.1 2.78-1.9 3.9Zm2.24-5.9H9.76a14.7 14.7 0 0 1 0-4h4.48a14.7 14.7 0 0 1 0 4Zm.31 5.62c.58-1.07 1.06-2.3 1.4-3.62h2.95a8.03 8.03 0 0 1-4.35 3.62ZM16.36 14a16.6 16.6 0 0 0 0-4h3.38a8.1 8.1 0 0 1 0 4h-3.38Z"/></svg>
+        <select id="lang-select" aria-label="Language">
+          <option value="en">English</option>
+          <option value="ru">Русский</option>
+          <option value="zh">简体中文</option>
+          <option value="ja">日本語</option>
+          <option value="ko">한국어</option>
+          <option value="es">Español</option>
+        </select>
+      </div>
+      <a class="nav-cta" href="https://github.com/whxvreu/osu-aura/releases/latest" target="_blank" rel="noopener" data-i="nav_dl_short">Download</a>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="hero-copy reveal">
+        <div class="kicker" data-i="hero_kicker">DYNAMIC ISLAND OVERLAY FOR OSU!STANDARD</div>
+        <h1>osu! <span>Aura</span></h1>
+        <p class="tagline" data-i="hero_tag"></p>
+        <div class="cta-row">
+          <a class="btn btn-primary btn-lg" href="https://github.com/whxvreu/osu-aura/releases/latest" target="_blank" rel="noopener">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 3a1 1 0 0 1 1 1v10.59l3.3-3.3a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.42l3.3 3.3V4a1 1 0 0 1 1-1Zm-7 15a1 1 0 0 1 1 1v1h12v-1a1 1 0 1 1 2 0v1a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-1a1 1 0 0 1 1-1Z"/></svg>
+            <span data-i="hero_dl">Download for Windows</span>
+          </a>
+          <a class="btn btn-lg" href="#analyzer">
+            <span data-i="hero_explore">Explore Analyzer 2.0</span>
+          </a>
+        </div>
+        <div class="chips" id="hero-chips"></div>
+        <div class="hero-meta" data-i="hero_meta"></div>
+      </div>
+
+      <div class="hero-visual reveal" aria-hidden="true">
+        <div class="floating-card fc-acc">
+          <div class="fc-label" data-i="w_accuracy"></div>
+          <div class="fc-acc-row">
+            <div class="fc-big">97.42<span>%</span></div>
+            <div class="ring ring-87"><span>87%</span></div>
+          </div>
+          <div class="fc-sub">300 · 100 · 50 · miss</div>
+        </div>
+        <div class="ingame-pill"><i></i><span data-i="w_ingame"></span></div>
+        <div class="island-demo">
+          <div class="island-logo"><img src="assets/aura-logo.png" alt="" /></div>
+          <div class="eq" id="hero-eq"></div>
+          <div class="island-track">
+            <b>1.Kla$ — Sieg Kl...</b>
+            <div><span class="mini-badge">HDHR</span><span class="mini-badge gold">5.87★</span><span class="mini-badge dark">174 BPM · 101K</span></div>
+          </div>
+          <div class="ring ring-69"><span>69%</span></div>
+        </div>
+        <div class="floating-card fc-pp">
+          <div class="fc-label" data-i="w_livepp"></div>
+          <div class="fc-big">461<span>pp</span></div>
+          <div class="fc-bar"><i></i></div>
+        </div>
+        <div class="floating-card fc-combo">
+          <div class="fc-label right" data-i="w_combo"></div>
+          <div class="fc-big">523<span>x</span></div>
+          <div class="fc-sub right" id="hero-max"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="stat-strip reveal" id="stat-strip"></section>
+
+    <section class="section" id="features">
+      <div class="sec-head reveal">
+        <div class="kicker" data-i="feat_kicker">FEATURES</div>
+        <h2 data-i="feat_title">Everything for osu! — in one island</h2>
+        <p data-i="feat_sub"></p>
+      </div>
+      <div class="fgrid" id="features-grid"></div>
+    </section>
+
+    <section class="section analyzer-section" id="analyzer">
+      <div class="sec-head reveal">
+        <div class="kicker" data-i="an_kicker">ANALYZER 2.0</div>
+        <h2 data-i="an_title">See every click, cursor and mistake</h2>
+        <p data-i="an_sub"></p>
+      </div>
+      <div class="analyzer-layout">
+        <div class="analyzer-demo reveal">
+          <div class="demo-topbar">
+            <div class="demo-logo"><img src="assets/aura-logo.png" alt="" /></div>
+            <div>
+              <b data-i="demo_title">Analyzer · replay</b>
+              <span data-i="demo_sub">osu!standard · session analysis</span>
+            </div>
+            <span class="demo-chip" data-i="demo_badge">replay</span>
+          </div>
+          <div class="demo-main">
+            <div class="demo-field">
+              <svg viewBox="0 0 512 384" id="demo-svg" role="img" aria-label="Analyzer playfield demo">
+                <defs>
+                  <radialGradient id="fieldGlow" cx="50%" cy="45%" r="70%">
+                    <stop offset="0%" stop-color="#ff4fa3" stop-opacity=".10" />
+                    <stop offset="100%" stop-color="#06060b" stop-opacity="0" />
+                  </radialGradient>
+                </defs>
+                <rect width="512" height="384" fill="url(#fieldGlow)" />
+                <g stroke="rgba(255,255,255,.05)" stroke-width="1">
+                  <line x1="128" y1="0" x2="128" y2="384" /><line x1="256" y1="0" x2="256" y2="384" /><line x1="384" y1="0" x2="384" y2="384" />
+                  <line x1="0" y1="96" x2="512" y2="96" /><line x1="0" y1="192" x2="512" y2="192" /><line x1="0" y1="288" x2="512" y2="288" />
+                </g>
+                <path id="demo-path" d="M 62 300 C 120 90, 190 300, 252 140 S 360 60, 438 230" fill="none" stroke="none" />
+                <polyline id="demo-trail" fill="none" stroke="rgba(138,216,251,.75)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                <g id="demo-notes"></g>
+                <g id="demo-ripples"></g>
+                <g id="demo-keys" transform="translate(10 10)">
+                  <g id="demo-key1"><rect width="30" height="18" rx="5" fill="rgba(255,255,255,.07)" stroke="rgba(255,255,255,.2)" /><text x="15" y="13" text-anchor="middle" font-size="9" font-weight="700" fill="rgba(255,255,255,.55)">K1</text></g>
+                  <g id="demo-key2" transform="translate(34 0)"><rect width="30" height="18" rx="5" fill="rgba(255,255,255,.07)" stroke="rgba(255,255,255,.2)" /><text x="15" y="13" text-anchor="middle" font-size="9" font-weight="700" fill="rgba(255,255,255,.55)">K2</text></g>
+                </g>
+                <g id="demo-cursor">
+                  <circle r="10" fill="rgba(138,216,251,.18)" stroke="#fff" stroke-width="1.6" />
+                  <circle r="2.6" fill="#fff" />
+                </g>
+              </svg>
+              <div class="demo-field-badge"><span data-i="demo_source">clicks: keys from replay frames</span></div>
+            </div>
+            <aside class="demo-side">
+              <div class="demo-stat"><span>UR</span><b id="demo-ur">178</b></div>
+              <div class="demo-stat"><span>σ</span><b>17.8 ms</b></div>
+              <div class="demo-stat"><span data-i="demo_hit">Accuracy</span><b>97.42%</b></div>
+              <div class="demo-stat"><span data-i="demo_miss">Misses</span><b class="bad">3</b></div>
+              <div class="demo-traits" id="demo-traits"></div>
+            </aside>
+          </div>
+          <div class="demo-timeline">
+            <div class="demo-track" id="demo-track">
+              <div class="demo-playhead" id="demo-playhead"></div>
+            </div>
+            <div class="demo-time-row"><span id="demo-time">0:00 / 2:34</span><span data-i="demo_hint"></span></div>
+          </div>
+        </div>
+        <div class="analyzer-bullets reveal" id="analyzer-bullets"></div>
+      </div>
+    </section>
+
+    <section class="section" id="screens">
+      <div class="sec-head reveal">
+        <div class="kicker" data-i="scr_kicker">SCREENSHOTS</div>
+        <h2 data-i="scr_title">Made to live on top of osu!</h2>
+        <p data-i="scr_sub"></p>
+      </div>
+      <div class="screens-grid" id="screens-grid"></div>
+    </section>
+
+    <section class="section download-section" id="download">
+      <div class="download-card reveal">
+        <div class="kicker" data-i="dl_kicker">INSTALLATION</div>
+        <h2 data-i="dl_title">Ready in under a minute</h2>
+        <p data-i="dl_sub"></p>
+        <div class="cta-row center">
+          <a class="btn btn-primary btn-lg" href="https://github.com/whxvreu/osu-aura/releases/latest" target="_blank" rel="noopener" data-i="dl_btn">Download osu-aura-setup.exe</a>
+          <a class="btn btn-lg" href="https://github.com/whxvreu/osu-aura/releases" target="_blank" rel="noopener" data-i="dl_all">All releases</a>
+        </div>
+        <div class="steps" id="steps"></div>
+        <div class="req reveal" data-i="dl_req"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="foot-brand">
+      <img src="assets/aura-logo.png" alt="" />
+      <div>
+        <b>osu! Aura</b>
+        <p data-i="foot_tag"></p>
+      </div>
+    </div>
+    <div class="foot-cols">
+      <div>
+        <b data-i="foot_links"></b>
+        <a href="https://github.com/whxvreu/osu-aura/releases/latest" target="_blank" rel="noopener" data-i="nav_download"></a>
+        <a href="https://github.com/whxvreu/osu-aura" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/whxvreu/osu-aura/issues" target="_blank" rel="noopener">Issues</a>
+      </div>
+      <div>
+        <b data-i="foot_docs"></b>
+        <a href="https://github.com/whxvreu/osu-aura/blob/main/README.md" target="_blank" rel="noopener">English</a>
+        <a href="https://github.com/whxvreu/osu-aura/blob/main/README.ru.md" target="_blank" rel="noopener">Русский</a>
+        <a href="https://github.com/whxvreu/osu-aura/blob/main/README.zh-CN.md" target="_blank" rel="noopener">简体中文</a>
+        <a href="https://github.com/whxvreu/osu-aura/blob/main/README.ja.md" target="_blank" rel="noopener">日本語</a>
+        <a href="https://github.com/whxvreu/osu-aura/blob/main/README.ko.md" target="_blank" rel="noopener">한국어</a>
+        <a href="https://github.com/whxvreu/osu-aura/blob/main/README.es.md" target="_blank" rel="noopener">Español</a>
+      </div>
+    </div>
+    <div class="foot-bottom" data-i="foot_dis"></div>
+  </footer>
+
+  <div class="lightbox" id="lightbox" hidden>
+    <button class="lightbox-close" id="lightbox-close" aria-label="Close">×</button>
+    <img id="lightbox-img" alt="" />
+    <div class="lightbox-cap" id="lightbox-cap"></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
