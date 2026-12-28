@@ -130,11 +130,23 @@ const PR = 14;
 const PT = 14;
 const PB = 30;
 
-function TimingChart({ notes, summary, lang }: { notes: AnalyzerNote[]; summary: AnalyzerSummary; lang: Lang }) {
+function TimingChart({
+  notes,
+  summary,
+  lang,
+  activeIndex,
+}: {
+  notes: AnalyzerNote[];
+  summary: AnalyzerSummary;
+  lang: Lang;
+  activeIndex?: number | null;
+}) {
   const T = dict(lang, RU, EN);
   const w300 = Math.max(1, summary.win300 || 32);
   const w100 = Math.max(w300 + 1, summary.win100 || 76);
   const w50 = Math.max(w100 + 1, summary.win50 || 120);
+  const activeNote =
+    activeIndex != null ? notes.find((n) => n.index === activeIndex) : undefined;
 
   const data = useMemo(() => {
     const timed = notes.filter((n) => n.timingMs != null);
@@ -223,10 +235,24 @@ function TimingChart({ notes, summary, lang }: { notes: AnalyzerNote[]; summary:
         {data.timed.length > 1 && (
           <polyline points={poly} fill="none" stroke="rgba(255,255,255,0.20)" strokeWidth={1} />
         )}
+        {activeNote && (
+          <g pointerEvents="none">
+            <line
+              x1={xAt(activeNote.timeMs)}
+              x2={xAt(activeNote.timeMs)}
+              y1={y0}
+              y2={y1}
+              stroke="rgba(255,255,255,0.30)"
+              strokeWidth={1}
+              strokeDasharray="2 3"
+            />
+          </g>
+        )}
         {data.timed.map((n) => {
           const e = n.timingMs ?? 0;
           const cx = xAt(n.timeMs);
           const y = yAt(e);
+          const isActive = activeIndex != null && n.index === activeIndex;
           const tip = T.note(
             n.index + 1,
             `${signed(e, 1)} ${T.ms}`,
@@ -237,7 +263,17 @@ function TimingChart({ notes, summary, lang }: { notes: AnalyzerNote[]; summary:
           return (
             <g key={n.index}>
               <title>{tip}</title>
-              <circle cx={cx} cy={y} r={3.1} fill={timingColor(n.verdict)} stroke="rgba(0,0,0,0.35)" strokeWidth={0.6} />
+              {isActive && (
+                <circle cx={cx} cy={y} r={6.4} fill="none" stroke="rgba(255,255,255,0.75)" strokeWidth={1.3} />
+              )}
+              <circle
+                cx={cx}
+                cy={y}
+                r={isActive ? 4.6 : 3.1}
+                fill={timingColor(n.verdict)}
+                stroke={isActive ? "rgba(255,255,255,0.95)" : "rgba(0,0,0,0.35)"}
+                strokeWidth={isActive ? 1.2 : 0.6}
+              />
             </g>
           );
         })}
@@ -245,6 +281,7 @@ function TimingChart({ notes, summary, lang }: { notes: AnalyzerNote[]; summary:
         {data.misses.map((n) => {
           const cx = xAt(n.timeMs);
           const y = y1 - 4;
+          const isActive = activeIndex != null && n.index === activeIndex;
           const tip = T.note(
             n.index + 1,
             T.miss,
@@ -253,7 +290,12 @@ function TimingChart({ notes, summary, lang }: { notes: AnalyzerNote[]; summary:
             reasonText(T, n.reason),
           );
           return (
-            <g key={`m${n.index}`} stroke="#ff453a" strokeWidth={1.6} strokeLinecap="round">
+            <g
+              key={`m${n.index}`}
+              stroke={isActive ? "#ffffff" : "#ff453a"}
+              strokeWidth={isActive ? 2.6 : 1.6}
+              strokeLinecap="round"
+            >
               <title>{tip}</title>
               <line x1={cx - 3} y1={y - 3} x2={cx + 3} y2={y + 3} />
               <line x1={cx + 3} y1={y - 3} x2={cx - 3} y2={y + 3} />
@@ -268,8 +310,18 @@ function TimingChart({ notes, summary, lang }: { notes: AnalyzerNote[]; summary:
 const MAP_W = 512;
 const MAP_H = 384;
 
-function AimMap({ notes, lang }: { notes: AnalyzerNote[]; lang: Lang }) {
+function AimMap({
+  notes,
+  lang,
+  activeIndex,
+}: {
+  notes: AnalyzerNote[];
+  lang: Lang;
+  activeIndex?: number | null;
+}) {
   const T = dict(lang, RU, EN);
+  const activeNote =
+    activeIndex != null ? notes.find((n) => n.index === activeIndex) : undefined;
   const shown = useMemo(() => {
     const withAim = notes.filter((n) => n.aimDx != null && n.aimDy != null);
     if (withAim.length === 0) return { list: [] as AnalyzerNote[], total: notes.length };
@@ -330,6 +382,39 @@ function AimMap({ notes, lang }: { notes: AnalyzerNote[]; lang: Lang }) {
             </g>
           );
         })}
+        {activeNote && (() => {
+          const dx = activeNote.aimDx ?? 0;
+          const dy = activeNote.aimDy ?? 0;
+          const radius =
+            activeNote.aimPx != null && activeNote.aimR != null && activeNote.aimR > 0.02
+              ? Math.max(10, Math.min(46, activeNote.aimPx / activeNote.aimR))
+              : 26;
+          const ex = Math.max(0, Math.min(MAP_W, activeNote.x + dx));
+          const ey = Math.max(0, Math.min(MAP_H, activeNote.y + dy));
+          return (
+            <g pointerEvents="none">
+              <circle
+                cx={activeNote.x}
+                cy={activeNote.y}
+                r={radius + 7}
+                fill="none"
+                stroke="rgba(255,255,255,0.85)"
+                strokeWidth={1.4}
+                strokeDasharray="4 3"
+              />
+              {(activeNote.aimDx != null || activeNote.aimDy != null) && (
+                <circle
+                  cx={ex}
+                  cy={ey}
+                  r={5.2}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.9)"
+                  strokeWidth={1.4}
+                />
+              )}
+            </g>
+          );
+        })()}
       </svg>
       <div className="an-viz__field-foot">
         <span className="an-viz__field-hint">{T.playfieldHint}</span>
@@ -345,10 +430,12 @@ export function AnalyzerViz({
   notes,
   summary,
   lang,
+  activeIndex,
 }: {
   notes: AnalyzerNote[];
   summary: AnalyzerSummary;
   lang: Lang;
+  activeIndex?: number | null;
 }) {
   const T = dict(lang, RU, EN);
   return (
@@ -363,7 +450,7 @@ export function AnalyzerViz({
             <span><i className="is-miss" /> {T.miss}</span>
           </div>
         </div>
-        <TimingChart notes={notes} summary={summary} lang={lang} />
+        <TimingChart notes={notes} summary={summary} lang={lang} activeIndex={activeIndex} />
         <div className="an-viz__hint">{T.timingHint}</div>
       </div>
 
@@ -378,7 +465,7 @@ export function AnalyzerViz({
               <span><i className="is-miss" /> {T.legendBad}</span>
             </div>
           </div>
-          <AimMap notes={notes} lang={lang} />
+          <AimMap notes={notes} lang={lang} activeIndex={activeIndex} />
         </div>
 
         <div className="an-viz__block an-viz__side">

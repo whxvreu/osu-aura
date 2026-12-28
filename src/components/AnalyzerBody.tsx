@@ -14,10 +14,12 @@ import {
 import { dict, useLang } from "../i18n";
 import type {
   AnalyzerHistoryEntry,
+  AnalyzerNote,
   AnalyzerReport,
   AnalyzerSummary,
   DetectResult,
 } from "../types";
+import { AnalyzerTimeline } from "./AnalyzerTimeline";
 import { AnalyzerViz } from "./AnalyzerViz";
 
 const RU = {
@@ -276,6 +278,9 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
   const [message, setMessage] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [view, setView] = useState<View>("viz");
+  const [activeNoteIndex, setActiveNoteIndex] = useState<number | null>(null);
+  const [seek, setSeek] = useState<{ timeMs: number; seq: number } | null>(null);
+  const seekSeq = useRef(0);
   const syncedArea = useRef(false);
   const msgTimer = useRef<number | null>(null);
   const touchedHistory = useRef(false);
@@ -508,6 +513,24 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
   }, [report, filter]);
 
   const rows = useMemo(() => filtered.slice().reverse(), [filtered]);
+
+  const timelineKey = isHistory
+    ? `h:${selectedId}`
+    : `${source}|${summary?.replayFile ?? ""}|${summary?.mapName ?? ""}|${summary?.score ?? 0}|${summary?.active ? "live" : summary?.notes ?? 0}`;
+
+  const onTimelineActive = useCallback((idx: number | null) => {
+    setActiveNoteIndex(idx);
+  }, []);
+  const seekNote = useCallback((n: AnalyzerNote) => {
+    seekSeq.current += 1;
+    setSeek({ timeMs: n.timeMs, seq: seekSeq.current });
+  }, []);
+
+  useEffect(() => {
+    if (view !== "table" || activeNoteIndex == null) return;
+    const el = document.querySelector(`[data-note-index="${activeNoteIndex}"]`);
+    if (el instanceof HTMLElement) el.scrollIntoView({ block: "nearest" });
+  }, [activeNoteIndex, view]);
 
   const reasonText = (reason: string): string => {
     switch (reason) {
@@ -835,6 +858,15 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
             </button>
           ))}
         </div>
+        {notes.length > 0 && (
+          <AnalyzerTimeline
+            notes={notes}
+            resetKey={timelineKey}
+            seek={seek}
+            onActiveIndex={onTimelineActive}
+            lang={lang}
+          />
+        )}
         <div className="an-toolbar">
           <div className="an-toolbar__row">
             <div className="an-toolbar__title">
@@ -887,7 +919,12 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
         {view === "viz" ? (
           <div className="an-view">
             {report && summary ? (
-              <AnalyzerViz notes={notes} summary={summary} lang={lang} />
+              <AnalyzerViz
+                notes={notes}
+                summary={summary}
+                lang={lang}
+                activeIndex={activeNoteIndex}
+              />
             ) : (
               <div className="an-empty">{T.noNotes}</div>
             )}
@@ -931,7 +968,12 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
                     const aimTone =
                       n.aimR == null ? "is-dim" : n.aimR > 0.85 ? "is-bad" : n.aimR > 0.55 ? "is-warn" : "";
                     return (
-                      <tr key={n.index} className={tone}>
+                      <tr
+                        key={n.index}
+                        data-note-index={n.index}
+                        className={`${tone}${activeNoteIndex === n.index ? " is-current" : ""}`}
+                        onClick={() => seekNote(n)}
+                      >
                         <td className="an-num">{n.index + 1}</td>
                         <td>{fmtClock(n.timeMs)}</td>
                         <td>
