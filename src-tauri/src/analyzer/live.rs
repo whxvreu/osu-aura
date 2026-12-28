@@ -287,10 +287,11 @@ impl AnalyzerSession {
         let (aim_dx, aim_dy) = cursor_pos
             .map(|(cx, cy)| (round2(cx - obj.x), round2(cy - obj.y)))
             .map_or((None, None), |(x, y)| (Some(x), Some(y)));
+        // Only report an evidence-backed coarse class; the cause of a miss
+        // cannot be proven from the cursor position alone.
         let reason = match aim_px {
             Some(d) if d > obj.radius * 1.10 => "not_reached",
-            Some(_) => "timing",
-            None => "unknown",
+            _ => "unknown",
         };
         let (jump_dist, jump_time) = match self.last_obj {
             Some((px, py, pt)) => {
@@ -351,15 +352,10 @@ impl AnalyzerSession {
             }
             None => (0.0, 0.0),
         };
-        let abs = err.abs();
-        let verdict = if abs <= map.win300 {
-            "300"
-        } else if abs <= map.win100 {
-            "100"
-        } else {
-            "50"
-        };
-        let reason = if aim_r.map(|r| r > 0.85).unwrap_or(false) {
+        let verdict = map.judge(obj.kind, err as f64).unwrap_or("miss");
+        let reason = if verdict == "miss" {
+            "unknown"
+        } else if aim_r.map(|r| r > 0.85).unwrap_or(false) {
             "edge"
         } else if err > 8.0 {
             "late"
@@ -374,7 +370,11 @@ impl AnalyzerSession {
             kind: obj.kind.as_str().to_string(),
             x: round2(obj.x),
             y: round2(obj.y),
-            timing_ms: Some((err * 10.0).round() / 10.0),
+            timing_ms: if verdict == "miss" {
+                None
+            } else {
+                Some((err * 10.0).round() / 10.0)
+            },
             aim_px: aim_px.map(round2),
             aim_r: aim_r.map(round3),
             aim_dx,
@@ -1038,7 +1038,8 @@ mod tests {
         assert_eq!(sess.notes.len(), 3);
         assert_eq!(sess.notes[0].verdict, "300");
         assert!((sess.notes[0].timing_ms.unwrap() - 5.0).abs() < 0.01);
-        assert_eq!(sess.notes[1].verdict, "100");
+        // Slider head within the 50 window is a 300 due to stable slider leniency.
+        assert_eq!(sess.notes[1].verdict, "300");
         assert_eq!(sess.notes[1].kind, "slider");
         assert_eq!(sess.notes[2].verdict, "miss");
         let sum = sess.summary(None);
@@ -1095,14 +1096,9 @@ mod tests {
                 }
             }
             let mut track: Vec<(f64, f32, f32)> = Vec::new();
-            let mut t = 0.0f64;
             let mut max_t = 0.0f64;
             for f in &frames {
-                if f.delta < 0 {
-                    t += f.delta as f64;
-                    continue;
-                }
-                t += f.delta as f64;
+                let t = f.time_ms;
                 if t > max_t {
                     max_t = t;
                 }

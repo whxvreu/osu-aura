@@ -4,6 +4,7 @@ use std::path::Path;
 pub enum ObjKind {
     Circle,
     Slider,
+    Spinner,
 }
 
 impl ObjKind {
@@ -11,13 +12,14 @@ impl ObjKind {
         match self {
             ObjKind::Circle => "circle",
             ObjKind::Slider => "slider",
+            ObjKind::Spinner => "spinner",
         }
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct HitObject {
-    /// Time on the real gameplay clock (after DT/HT), milliseconds.
+    /// Start time on the real gameplay clock (after mods/speed), milliseconds.
     pub time_ms: f64,
     /// Centre in osu! playfield pixels (512 x 384).
     pub x: f32,
@@ -29,7 +31,15 @@ pub struct HitObject {
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct ParsedMap {
+    /// Circles and slider heads (these can produce a per-object hit error).
     pub objects: Vec<HitObject>,
+    /// Number of parsed hit objects including spinners.
+    pub object_count_total: usize,
+    pub circle_count: usize,
+    pub slider_count: usize,
+    pub spinner_count: usize,
+    /// Effective hit windows in real time, milliseconds (already rounded to the
+    /// integer threshold stable compares against with a strict `<`).
     pub win300: f32,
     pub win100: f32,
     pub win50: f32,
@@ -37,6 +47,12 @@ pub struct ParsedMap {
     pub od: f32,
     pub cs: f32,
     pub radius: f32,
+    /// `.osu` format version from the `osu file format vN` header (default 14).
+    pub format_version: u32,
+    /// ScoreV2 removes slider head leniency.
+    pub score_v2: bool,
+    /// Timing offset added to object start times (24 ms for format < v5).
+    pub timing_offset_ms: f64,
 }
 
 const MOD_EASY: u32 = 2;
@@ -44,10 +60,16 @@ const MOD_HARD_ROCK: u32 = 16;
 const MOD_DOUBLE_TIME: u32 = 64;
 const MOD_HALF_TIME: u32 = 256;
 const MOD_NIGHTCORE: u32 = 512;
+const MOD_SCORE_V2: u32 = 1 << 29;
+
+/// Stable adds this offset to hit objects (and legacy replay frames) in very
+/// old beatmap formats. Mirrors LegacyBeatmapDecoder.EARLY_VERSION_TIMING_OFFSET.
+pub const EARLY_VERSION_TIMING_OFFSET_MS: f64 = 24.0;
 
 /// Real-time speed multiplier of the map clock.
 pub fn speed_for_mods(mods: u32) -> f64 {
     if mods & (MOD_DOUBLE_TIME | MOD_NIGHTCORE) != 0 {
+        // DT/NC win over HT if both bits are somehow set (mods are normally exclusive).
         1.5
     } else if mods & MOD_HALF_TIME != 0 {
         0.75
@@ -60,24 +82,137 @@ pub fn radius_for_cs(cs: f32) -> f32 {
     (54.4 - 4.48 * cs).max(8.0)
 }
 
-/// Parses hit circles and slider heads from an `.osu` file with the given mods applied.
+/// Effective OD after mods (stable: Easy halves, HardRock multiplies by 1.4 up
+/// to 10). Input OD is clamped to the stable 0..10 range.
+pub fn effective_od(od: f32, mods: u32) -> f32 {
+    let base = od.clamp(0.0, 10.0);
+    if mods & MOD_HARD_ROCK != 0 {
+        (base * 1.4).min(10.0)
+    } else if mods & MOD_EASY != 0 {
+        base * 0.5
+    } else {
+        base
+    }
+}
+
+pub fn effective_cs(cs: f32, mods: u32) -> f32 {
+    let base = cs.clamp(0.0, 10.0);
+    if mods & MOD_HARD_ROCK != 0 {
+        (base * 1.3).min(10.0)
+    } else if mods & MOD_EASY != 0 {
+        base * 0.5
+    } else {
+        base
+    }
+}
+
+/// Stable's osu!standard hit windows in real time:
+///   base300 = 80 - 6*OD, base100 = 140 - 8*OD, base50 = 200 - 10*OD
+/// Speed mods keep OD but make the real-time window `base / speed`.
+/// Stable considers a hit inside when `|hit error| < round(half_window)`
+/// (osu! wiki, Overall difficulty); to avoid float boundary issues we expose
+/// the rounded integer threshold and compare with a strict `<`.
+///
+/// NOTE: empirical verification against the running osu!stable build is still
+/// required; see ANALYZER_AUDIT.md test plan.
+pub fn stable_windows(od_eff: f32, speed: f64) -> (f32, f32, f32) {
+    let od = od_eff.clamp(0.0, 10.0) as f64;
+    let speed = if speed.is_finite() && speed > 0.0 {
+        speed
+    } else {
+        1.0
+    };
+    let w300 = ((80.0 - 6.0 * od) / speed).round().max(1.0);
+    let w100 = ((140.0 - 8.0 * od) / speed).round().max(w300 + 1.0);
+    let w50 = ((200.0 - 10.0 * od) / speed).round().max(w100 + 1.0);
+    (w300 as f32, w100 as f32, w50 as f32)
+}
+
+/// Stable excludes a value equal to the threshold (`|err| < window`).
+pub fn within_window(err_ms: f64, window_ms: f32) -> bool {
+    err_ms.abs() < window_ms as f64
+}
+
+/// Returns the stable judgement ("300" | "100" | "50") for a hit that landed
+/// in the 50 window (or None if it is outside). Circle uses the normal
+/// windows. Slider head uses slider leniency: with ScoreV2 off, anything in
+/// the 50 window is a 300; with ScoreV2 on it uses the normal windows.
+pub fn judgement_from_error(
+    kind: ObjKind,
+    err_ms: f64,
+    win300: f32,
+    win100: f32,
+    win50: f32,
+    score_v2: bool,
+) -> Option<&'static str> {
+    if kind == ObjKind::Slider && !score_v2 {
+        return if within_window(err_ms, win50) {
+            Some("300")
+        } else {
+            None
+        };
+    }
+    if within_window(err_ms, win300) {
+        Some("300")
+    } else if within_window(err_ms, win100) {
+        Some("100")
+    } else if within_window(err_ms, win50) {
+        Some("50")
+    } else {
+        None
+    }
+}
+
+impl ParsedMap {
+    pub fn judge(&self, kind: ObjKind, err_ms: f64) -> Option<&'static str> {
+        judgement_from_error(
+            kind,
+            err_ms,
+            self.win300,
+            self.win100,
+            self.win50,
+            self.score_v2,
+        )
+    }
+}
+
+/// Parses circles, sliders and spinners from an `.osu` file with the given mods
+/// applied. `objects` contains only circles and sliders (heads), because
+/// spinners do not produce per-object standard hit errors in the current
+/// Analyzer note model; full counts are kept in `*_count`.
 pub fn parse(path: &Path, mods: u32) -> Option<ParsedMap> {
     let bytes = std::fs::read(path).ok()?;
     let text = String::from_utf8_lossy(&bytes);
     let speed = speed_for_mods(mods);
+    let score_v2 = mods & MOD_SCORE_V2 != 0;
 
     let mut section = String::new();
     let mut mode = 0i32;
+    let mut format_version: u32 = 14;
     let mut cs = 5.0f32;
     let mut od = 5.0f32;
     let mut raw_objects: Vec<(f64, f32, f32, ObjKind)> = Vec::new();
+    let mut circle_count = 0usize;
+    let mut slider_count = 0usize;
+    let mut spinner_count = 0usize;
+    let mut seen_header = false;
 
     for raw in text.lines() {
         let line = raw.trim_start_matches('\u{feff}').trim();
         if line.is_empty() || line.starts_with("//") {
             continue;
         }
+        if line.to_ascii_lowercase().starts_with("osu file format v") {
+            if let Some(v) = line
+                .split_once('v')
+                .and_then(|(_, t)| t.trim().parse::<u32>().ok())
+            {
+                format_version = v;
+            }
+            continue;
+        }
         if line.starts_with('[') && line.ends_with(']') {
+            seen_header = true;
             section = line[1..line.len() - 1].to_string();
             continue;
         }
@@ -106,53 +241,61 @@ pub fn parse(path: &Path, mods: u32) -> Option<ParsedMap> {
                 }
                 let x: f32 = parts[0].trim().parse().unwrap_or(256.0);
                 let y: f32 = parts[1].trim().parse().unwrap_or(192.0);
-                let time: f64 = parts[2].trim().parse().unwrap_or(0.0);
+                let raw_time: f64 = parts[2].trim().parse().unwrap_or(0.0);
                 let ty: u32 = parts[3].trim().parse().unwrap_or(0);
                 let kind = if ty & 1 != 0 {
+                    circle_count += 1;
                     ObjKind::Circle
                 } else if ty & 2 != 0 {
+                    slider_count += 1;
                     ObjKind::Slider
+                } else if ty & 8 != 0 {
+                    spinner_count += 1;
+                    ObjKind::Spinner
                 } else {
-                    // Spinners (8) do not produce a standard hit error entry.
                     continue;
                 };
-                raw_objects.push((time, x, y, kind));
+                raw_objects.push((raw_time, x, y, kind));
             }
             _ => {}
         }
     }
-    if mode != 0 || raw_objects.is_empty() {
+    if !seen_header || mode != 0 || raw_objects.is_empty() {
         return None;
     }
 
-    let mut eff_cs = cs;
-    let mut eff_od = od;
-    if mods & MOD_HARD_ROCK != 0 {
-        eff_cs = (eff_cs * 1.3).min(10.0);
-        eff_od = (eff_od * 1.4).min(10.0);
-    } else if mods & MOD_EASY != 0 {
-        eff_cs *= 0.5;
-        eff_od *= 0.5;
-    }
+    let eff_cs = effective_cs(cs, mods);
+    let eff_od = effective_od(od, mods);
     let radius = radius_for_cs(eff_cs);
-    let win300 = (80.0 - 6.0 * eff_od).max(10.0);
-    let win100 = (140.0 - 8.0 * eff_od).max(win300 + 10.0);
-    let win50 = (200.0 - 10.0 * eff_od).max(win100 + 10.0);
+    let (win300, win100, win50) = stable_windows(eff_od, speed);
+    let timing_offset_raw = if format_version < 5 {
+        EARLY_VERSION_TIMING_OFFSET_MS
+    } else {
+        0.0
+    };
+    let timing_offset_ms = timing_offset_raw / speed;
 
     raw_objects.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    let objects = raw_objects
-        .into_iter()
-        .map(|(time, x, y, kind)| HitObject {
-            time_ms: time / speed,
+    let mut objects: Vec<HitObject> = Vec::with_capacity(raw_objects.len());
+    for (time, x, y, kind) in raw_objects {
+        if kind == ObjKind::Spinner {
+            continue;
+        }
+        objects.push(HitObject {
+            time_ms: (time + timing_offset_raw) / speed,
             x,
             y,
             kind,
             radius,
-        })
-        .collect();
+        });
+    }
 
     Some(ParsedMap {
         objects,
+        object_count_total: circle_count + slider_count + spinner_count,
+        circle_count,
+        slider_count,
+        spinner_count,
         win300,
         win100,
         win50,
@@ -160,5 +303,86 @@ pub fn parse(path: &Path, mods: u32) -> Option<ParsedMap> {
         od: eff_od,
         cs: eff_cs,
         radius,
+        format_version,
+        score_v2,
+        timing_offset_ms,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn map(body: &str) -> ParsedMap {
+        let dir = std::env::temp_dir().join(format!(
+            "aura_beatmap_test_{}_{}",
+            std::process::id(),
+            body.len()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("t.osu");
+        std::fs::write(&path, body).unwrap();
+        parse(&path, 0).unwrap()
+    }
+
+    const BASE: &str = "osu file format v14\n[General]\nMode: 0\n[Difficulty]\nCircleSize: 4\nOverallDifficulty: 8\n[HitObjects]\n100,100,1000,1,0,0:0:0:0:\n200,150,1500,2,0,L|250:150,1,100\n300,200,2000,1,0,0:0:0:0:\n400,250,2500,8,0,1000\n";
+
+    #[test]
+    fn parses_objects_windows_and_skips_spinners_in_notes() {
+        let m = map(BASE);
+        assert_eq!(m.objects.len(), 3); // spinner excluded from note objects
+        assert_eq!(m.object_count_total, 4);
+        assert_eq!((m.circle_count, m.slider_count, m.spinner_count), (2, 1, 1));
+        assert_eq!(m.objects[1].kind, ObjKind::Slider);
+        // OD 8: base 300 = 32, 100 = 76, 50 = 120; strict `< round(window)`
+        assert_eq!((m.win300, m.win100, m.win50), (32.0, 76.0, 120.0));
+        assert!(within_window(31.9, m.win300));
+        assert!(!within_window(32.0, m.win300));
+    }
+
+    #[test]
+    fn slider_leniency_and_score_v2() {
+        // Slider head inside 50 window but outside 300 -> 300 with leniency.
+        assert_eq!(judgement_from_error(ObjKind::Slider, 79.0, 30.0, 72.0, 112.0, false), Some("300"));
+        assert_eq!(judgement_from_error(ObjKind::Slider, 79.0, 30.0, 72.0, 112.0, true), Some("50"));
+        assert_eq!(judgement_from_error(ObjKind::Circle, 79.0, 30.0, 72.0, 112.0, false), Some("50"));
+        assert_eq!(judgement_from_error(ObjKind::Circle, 112.0, 30.0, 72.0, 112.0, false), None);
+    }
+
+    #[test]
+    fn mods_speed_scale_windows_and_od() {
+        let body = BASE;
+        let dir = std::env::temp_dir().join(format!("aura_beatmap_mods_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("t.osu");
+        std::fs::write(&path, body).unwrap();
+
+        // DT: windows 1.5x shorter in real time; object times divided by 1.5.
+        let dt = parse(&path, MOD_DOUBLE_TIME).unwrap();
+        assert!((dt.objects[0].time_ms - 1000.0 / 1.5).abs() < 1e-6);
+        assert_eq!((dt.win300, dt.win100, dt.win50), (21.0, 51.0, 80.0));
+        // HT: windows 1.333x larger; objects divided by 0.75.
+        let ht = parse(&path, MOD_HALF_TIME).unwrap();
+        assert!((ht.objects[0].time_ms - 1000.0 / 0.75).abs() < 1e-6);
+        assert_eq!((ht.win300, ht.win100, ht.win50), (43.0, 101.0, 160.0));
+        // HR: OD 8*1.4 -> capped 10; 300 = 20, 100 = 60, 50 = 100.
+        let hr = parse(&path, MOD_HARD_ROCK).unwrap();
+        assert_eq!((hr.win300, hr.win100, hr.win50), (20.0, 60.0, 100.0));
+        // EZ: OD 4; 300=56, 100=108, 50=160.
+        let ez = parse(&path, MOD_EASY).unwrap();
+        assert_eq!((ez.win300, ez.win100, ez.win50), (56.0, 108.0, 160.0));
+        // ScoreV2 bit disables slider leniency.
+        let sv2 = parse(&path, MOD_SCORE_V2).unwrap();
+        assert!(sv2.score_v2);
+        assert_eq!(sv2.judge(ObjKind::Slider, 40.0), Some("100"));
+    }
+
+    #[test]
+    fn early_version_offset() {
+        let body = "osu file format v4\n[General]\nMode: 0\n[Difficulty]\nCircleSize: 4\nOverallDifficulty: 5\n[HitObjects]\n100,100,1000,1,0,0:0:0:0:\n";
+        let m = map(body);
+        assert_eq!(m.format_version, 4);
+        assert!((m.timing_offset_ms - 24.0).abs() < 1e-6);
+        assert!((m.objects[0].time_ms - 1024.0).abs() < 1e-6);
+    }
 }

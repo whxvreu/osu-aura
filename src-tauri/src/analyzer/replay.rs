@@ -287,40 +287,118 @@ fn decompress_replay(src: &[u8]) -> Option<Vec<u8>> {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
-    pub delta: i32,
+    /// Absolute time on the replay timeline, milliseconds.
+    pub time_ms: f64,
     pub x: f32,
     pub y: f32,
     pub keys: u32,
 }
 
-fn parse_frames(raw: &[u8]) -> Vec<Frame> {
-    let mut out = Vec::new();
-    let mut vals = [0f64; 4];
-    let mut vi = 0usize;
-    for tok in raw.split(|&b| !(b.is_ascii_digit() || b == b'-' || b == b'+' || b == b'.')) {
-        if tok.is_empty() {
+/// Decodes the legacy replay frame text following `ppy/osu`'s
+/// `LegacyScoreDecoder.readLegacyReplay`:
+/// - `-12345` frames are RNG seed markers and are skipped entirely;
+/// - frame time deltas accumulate starting from the beatmap timing offset;
+/// - integral/fractional delta parsing (fractional values are rounded);
+/// - stable's two initial dummy frames at `(256, -500)` are removed and the
+///   first-frame timing corrections are applied;
+/// - frames that traverse backwards in time are dropped.
+///
+/// `beatmap_offset_ms` is the real-time offset (24 ms for `.osu` version < 5).
+fn parse_frames(raw: &[u8], beatmap_offset_ms: f64) -> Vec<Frame> {
+    #[derive(Clone, Copy)]
+    struct RawFrame {
+        time: f64,
+        x: f32,
+        y: f32,
+        keys: u32,
+    }
+
+    let text = String::from_utf8_lossy(raw);
+    let mut parsed: Vec<RawFrame> = Vec::new();
+    let mut last_time = beatmap_offset_ms;
+
+    for part in text.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
             continue;
         }
-        let Ok(s) = std::str::from_utf8(tok) else {
+        let mut it = part.split('|');
+        let (Some(ds), Some(xs), Some(ys), Some(ks)) = (it.next(), it.next(), it.next(), it.next())
+        else {
             continue;
         };
-        let Ok(v) = s.parse::<f64>() else {
+        let ds = ds.trim();
+        if ds == "-12345" {
+            // Stable's RNG seed marker is not a replay frame.
+            continue;
+        }
+        let delta = ds.parse::<i64>().ok().or_else(|| {
+            ds.parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .map(|v| v.round() as i64)
+        });
+        let Some(delta) = delta else {
             continue;
         };
-        if !v.is_finite() {
+        let Ok(x) = xs.trim().parse::<f32>() else {
+            continue;
+        };
+        let Ok(y) = ys.trim().parse::<f32>() else {
+            continue;
+        };
+        if !x.is_finite() || !y.is_finite() {
             continue;
         }
-        vals[vi] = v;
-        vi += 1;
-        if vi == 4 {
-            out.push(Frame {
-                delta: vals[0].round() as i32,
-                x: vals[1] as f32,
-                y: vals[2] as f32,
-                keys: vals[3].round().max(0.0) as u32,
-            });
-            vi = 0;
+        let keys = ks
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .map(|v| v.max(0) as u32)
+            .unwrap_or(0);
+        last_time += delta as f64;
+        parsed.push(RawFrame {
+            time: last_time,
+            x,
+            y,
+            keys,
+        });
+    }
+
+    // Same normalization order as LegacyScoreDecoder.readLegacyReplay.
+    if parsed.len() >= 2 && parsed[1].time < parsed[0].time {
+        parsed[1].time = parsed[0].time;
+        parsed[0].time = 0.0;
+    }
+    if parsed.len() >= 3 && parsed[0].time > parsed[2].time {
+        let t = parsed[2].time;
+        parsed[0].time = t;
+        parsed[1].time = t;
+    }
+    let is_dummy = |f: &RawFrame| (f.x - 256.0).abs() < 1e-3 && (f.y + 500.0).abs() < 1e-3;
+    if parsed.len() >= 2 && is_dummy(&parsed[1]) {
+        parsed.remove(1);
+    }
+    if !parsed.is_empty() && is_dummy(&parsed[0]) {
+        parsed.remove(0);
+    }
+
+    let mut out: Vec<Frame> = Vec::with_capacity(parsed.len());
+    let mut last_out: Option<f64> = None;
+    for f in parsed {
+        if let Some(t) = last_out {
+            // Never allow backwards time traversal relative to the current frame.
+            if f.time < t {
+                continue;
+            }
         }
+        last_out = Some(f.time);
+        out.push(Frame {
+            time_ms: f.time,
+            x: f.x,
+            y: f.y,
+            keys: f.keys,
+        });
     }
     out
 }
@@ -544,6 +622,7 @@ fn round3(v: f32) -> f32 {
     (v * 1000.0).round() / 1000.0
 }
 
+#[derive(Clone, Copy)]
 struct Press {
     t: f64,
     x: f32,
@@ -551,6 +630,10 @@ struct Press {
 }
 
 /// Builds per-note records from decoded replay frames and the parsed beatmap.
+///
+/// Per-note judgements are an *estimate* derived from replay key transitions
+/// and cursor positions; the `.osr` file has no per-object judgement. The
+/// stable hit-window/leniency rules from `beatmap.rs` are applied.
 pub fn analyze_frames(
     frames: &[Frame],
     map: &ParsedMap,
@@ -558,22 +641,15 @@ pub fn analyze_frames(
 ) -> Vec<AnalyzerNote> {
     let mut presses: Vec<Press> = Vec::new();
     let mut track: Vec<(f64, f32, f32)> = Vec::new();
-    let mut t = 0.0f64;
-    let mut end_t = 0.0f64;
     let mut prev_keys = 0u32;
+    let mut end_t = f64::NEG_INFINITY;
     for fr in frames {
-        if fr.delta < 0 {
-            t += fr.delta as f64;
-            prev_keys = fr.keys & 0x0F;
-            continue;
-        }
-        t += fr.delta as f64;
+        let t = fr.time_ms;
         if t > end_t {
             end_t = t;
         }
         let keys = fr.keys & 0x0F;
-        let rising = (keys & !prev_keys) != 0;
-        if rising {
+        if (keys & !prev_keys) != 0 {
             presses.push(Press {
                 t,
                 x: fr.x,
@@ -585,6 +661,9 @@ pub fn analyze_frames(
             track.push((t, fr.x, fr.y));
         }
         prev_keys = keys;
+    }
+    if !end_t.is_finite() {
+        return Vec::new();
     }
 
     let win50 = map.win50 as f64;
@@ -602,13 +681,27 @@ pub fn analyze_frames(
         while pi < presses.len() && presses[pi].t < obj.time_ms - win50 {
             pi += 1;
         }
-        let matched = if pi < presses.len() && presses[pi].t <= obj.time_ms + win50 {
-            let press = &presses[pi];
-            pi += 1;
-            Some(press)
-        } else {
-            None
-        };
+
+        // First press inside the 50 window that lands inside the object circle
+        // and produces a stable judgement. Miss-clicks outside the circle do not
+        // consume the object (stable allows another click later in the window).
+        let mut matched: Option<Press> = None;
+        let mut scan = pi;
+        while scan < presses.len() && presses[scan].t <= obj.time_ms + win50 {
+            let p = presses[scan];
+            if p.t >= obj.time_ms - win50 {
+                let dx = p.x - obj.x;
+                let dy = p.y - obj.y;
+                let dist = (dx * dx + dy * dy).sqrt();
+                let err = p.t - obj.time_ms;
+                if dist <= obj.radius && map.judge(obj.kind, err).is_some() {
+                    matched = Some(p);
+                    pi = scan + 1;
+                    break;
+                }
+            }
+            scan += 1;
+        }
 
         let (jump_dist, jump_time) = match last_obj {
             Some((px, py, pt)) => {
@@ -619,7 +712,7 @@ pub fn analyze_frames(
         };
 
         if let Some(p) = matched {
-            let err = (p.t - obj.time_ms) as f32;
+            let err = p.t - obj.time_ms;
             let dx = p.x - obj.x;
             let dy = p.y - obj.y;
             let aim_px = (dx * dx + dy * dy).sqrt();
@@ -627,19 +720,15 @@ pub fn analyze_frames(
             let peak = prev_time
                 .map(|pt| peak_between(&track, pt, p.t))
                 .unwrap_or(None);
-            let abs = err.abs();
-            let verdict = if abs <= map.win300 {
-                "300"
-            } else if abs <= map.win100 {
-                "100"
-            } else {
-                "50"
-            };
-            let reason = if aim_r > 0.85 {
+            let verdict = map.judge(obj.kind, err).unwrap_or("miss");
+            let err_f = err as f32;
+            let reason = if verdict == "miss" {
+                "unknown"
+            } else if aim_r > 0.85 {
                 "edge"
-            } else if err > 8.0 {
+            } else if err_f > 8.0 {
                 "late"
-            } else if err < -8.0 {
+            } else if err_f < -8.0 {
                 "early"
             } else {
                 ""
@@ -650,7 +739,11 @@ pub fn analyze_frames(
                 kind: obj.kind.as_str().to_string(),
                 x: round2(obj.x),
                 y: round2(obj.y),
-                timing_ms: Some((err * 10.0).round() / 10.0),
+                timing_ms: if verdict == "miss" {
+                    None
+                } else {
+                    Some((err_f * 10.0).round() / 10.0)
+                },
                 aim_px: Some(round2(aim_px)),
                 aim_r: Some(round3(aim_r)),
                 aim_dx: Some(round2(dx)),
@@ -661,7 +754,9 @@ pub fn analyze_frames(
                 verdict: verdict.into(),
                 reason: reason.into(),
             });
-            prev_time = Some(p.t);
+            if verdict != "miss" {
+                prev_time = Some(p.t);
+            }
         } else {
             let pos = track_nearest(&track, obj.time_ms, 120.0);
             let (aim_px, aim_r, aim_dx, aim_dy) = match pos {
@@ -678,10 +773,11 @@ pub fn analyze_frames(
                 }
                 None => (None, None, None, None),
             };
+            // Only report an evidence-backed coarse class; the cause of a miss
+            // (timing vs key vs notelock) cannot be proven from one cursor sample.
             let reason = match aim_px {
                 Some(d) if d > obj.radius * 1.10 => "not_reached",
-                Some(_) => "timing",
-                None => "unknown",
+                _ => "unknown",
             };
             notes.push(AnalyzerNote {
                 index: notes.len() as u32,
@@ -752,7 +848,9 @@ pub fn analyze_file(
             .unwrap_or_default(),
     };
 
-    let frames = parse_frames(&raw);
+    // Frames are decoded after the map is known so the legacy beatmap timing
+    // offset (24 ms for format < v5) matches the object times.
+    let frames = parse_frames(&raw, map.timing_offset_ms);
     if frames.len() < 20 {
         return Err("empty".into());
     }
@@ -768,18 +866,13 @@ pub fn analyze_file(
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
-    a.win300 = (map.win300 * 10.0).round() / 10.0;
-    a.win100 = (map.win100 * 10.0).round() / 10.0;
-    a.win50 = (map.win50 * 10.0).round() / 10.0;
-    // Header judgement counts are authoritative for the result numbers; the
-    // per-note verdicts above are the press-based estimate.
-    let header_hits = hdr.count300 as u32 + hdr.count100 as u32 + hdr.count50 as u32;
-    let header_total = header_hits + hdr.count_miss as u32;
-    if header_total > 0 {
-        a.hits = header_hits;
-        a.misses = hdr.count_miss as u32;
-        a.notes = header_total;
-    }
+    a.win300 = map.win300;
+    a.win100 = map.win100;
+    a.win50 = map.win50;
+    // Per-note verdicts are estimates reconstructed from replay frames; the
+    // summary counts stay consistent with `notes` instead of silently mixing in
+    // the `.osr` header totals (header counts are kept separately by callers
+    // that need them).
     let _ = hdr.max_combo;
     Ok(AnalyzerReport {
         summary: a,
@@ -788,12 +881,14 @@ pub fn analyze_file(
 }
 
 /// Reads, parses and decompresses a replay into frames (test / diagnostic helper).
+/// Old beatmap timing offsets require the `.osu` format version; use this when
+/// the map is not known/needed.
 #[allow(dead_code)]
 pub fn load_frames(path: &Path) -> Option<(ReplayHeader, Vec<Frame>)> {
     let data = fs::read(path).ok()?;
     let hdr = parse_osr(&data)?;
     let raw = decompress_replay(&data[hdr.replay_start..hdr.replay_end])?;
-    Some((hdr, parse_frames(&raw)))
+    Some((hdr, parse_frames(&raw, 0.0)))
 }
 
 /// Picks the most recent replay for the just-played beatmap (falls back to the
@@ -843,13 +938,112 @@ pub fn analyze_latest(
             }
         }
     }
-    let path = chosen.unwrap_or_else(|| files[0].1.clone());
+    let path = match chosen {
+        Some(p) => p,
+        None if !want.is_empty() => return Err("replay_not_found_for_map".into()),
+        None => files[0].1.clone(),
+    };
     analyze_file(&path, osu_dir, songs_dir, area)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_frames_skip_seed_and_remove_dummy_frames() {
+        let raw = b"0|256|-500|0,-1|256|-500|0,-290|230.6667|123.6667|1,16|231.3333|123.3333|1,-12345|0|0|0,";
+        let frames = parse_frames(raw, 0.0);
+        assert_eq!(frames.len(), 2);
+        assert!((frames[0].time_ms - (-291.0)).abs() < 1e-6);
+        assert!((frames[0].x - 230.6667).abs() < 0.01);
+        assert_eq!(frames[0].keys, 1);
+        assert!((frames[1].time_ms - (-275.0)).abs() < 1e-6);
+        assert_eq!(frames[1].keys, 1);
+    }
+
+    #[test]
+    fn legacy_frames_drop_backwards_time_and_apply_offset() {
+        // Times: 0, 10, 5 (backwards), 30. The backwards frame is dropped.
+        let raw = b"0|256|192|0,10|260|192|0,-5|270|192|1,25|300|192|0";
+        let frames = parse_frames(raw, 24.0);
+        let times: Vec<f64> = frames.iter().map(|f| f.time_ms).collect();
+        assert_eq!(times, vec![24.0, 34.0, 54.0]);
+    }
+
+    #[test]
+    fn legacy_frames_accept_fractional_delta_rounded() {
+        let raw = b"0|100|100|0,10.4|110|100|0";
+        let frames = parse_frames(raw, 0.0);
+        assert_eq!(frames.len(), 2);
+        assert!((frames[1].time_ms - 10.0).abs() < 1e-6);
+    }
+
+    fn temp_map(name: &str, body: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "aura_replay_test_{}_{}",
+            std::process::id(),
+            name
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("m.osu");
+        std::fs::write(&path, body).unwrap();
+        path
+    }
+
+    #[test]
+    fn analyze_frames_applies_stable_windows_and_slider_leniency() {
+        let circle_map = temp_map(
+            "circle",
+            "osu file format v14\n[General]\nMode: 0\n[Difficulty]\nCircleSize: 4\nOverallDifficulty: 8\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
+        );
+        let slider_map = temp_map(
+            "slider",
+            "osu file format v14\n[General]\nMode: 0\n[Difficulty]\nCircleSize: 4\nOverallDifficulty: 8\n[HitObjects]\n256,192,1000,2,0,L|300:192,1,100\n",
+        );
+        // Press at 1100 ms -> error +100 ms. OD8 windows: 32/76/120.
+        let raw = b"0|256|192|0,1100|256|192|1,1400|256|192|0";
+        let frames = parse_frames(raw, 0.0);
+        assert_eq!(frames.len(), 3);
+
+        let cm = beatmap::parse(&circle_map, 0).unwrap();
+        let cn = analyze_frames(&frames, &cm, "c");
+        assert_eq!(cn.len(), 1);
+        assert_eq!(cn[0].verdict, "50");
+        assert!((cn[0].timing_ms.unwrap() - 100.0).abs() < 0.01);
+
+        // Slider head within the 50 window is 300 due to stable slider leniency.
+        let sm = beatmap::parse(&slider_map, 0).unwrap();
+        let sn = analyze_frames(&frames, &sm, "s");
+        assert_eq!(sn.len(), 1);
+        assert_eq!(sn[0].verdict, "300");
+
+        // ScoreV2 removes slider leniency -> normal 50 verdict.
+        let sv2 = beatmap::parse(&slider_map, 1 << 29).unwrap();
+        let svn = analyze_frames(&frames, &sv2, "s2");
+        assert_eq!(svn[0].verdict, "50");
+
+        // Press exactly on the 300 boundary is not a 300 (strict `<`).
+        let edge_raw = b"0|256|192|0,1032|256|192|1,1400|256|192|0";
+        let edge_frames = parse_frames(edge_raw, 0.0);
+        let ce = analyze_frames(&edge_frames, &cm, "c");
+        assert_eq!(ce[0].verdict, "100");
+    }
+
+    #[test]
+    fn analyze_frames_miss_when_press_is_outside_the_circle() {
+        let map_path = temp_map(
+            "outside",
+            "osu file format v14\n[General]\nMode: 0\n[Difficulty]\nCircleSize: 4\nOverallDifficulty: 8\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
+        );
+        let map = beatmap::parse(&map_path, 0).unwrap();
+        let raw = b"0|450|300|0,1000|450|300|1,1300|450|300|0";
+        let frames = parse_frames(raw, 0.0);
+        let notes = analyze_frames(&frames, &map, "m");
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].verdict, "miss");
+        assert!(notes[0].timing_ms.is_none());
+    }
 
     #[test]
     fn parses_and_analyzes_newest_local_replay_if_present() {
@@ -876,7 +1070,7 @@ mod tests {
         assert_eq!(hdr.mode, 0);
         assert_eq!(hdr.beatmap_md5.len(), 32);
         let raw = decompress_replay(&data[hdr.replay_start..hdr.replay_end]).expect("lzma");
-        let frames = parse_frames(&raw);
+        let frames = parse_frames(&raw, 0.0);
         assert!(frames.len() > 20, "frames: {}", frames.len());
         let rep = analyze_file(&path, Path::new(r"H:\osu!"), songs, None).expect("replay analysis");
         assert_eq!(rep.summary.source, "replay");
