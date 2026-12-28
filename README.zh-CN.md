@@ -8,6 +8,11 @@
 </p>
 
 <p align="center">
+  <a href="https://whxvreu.github.io/osu-aura/"><b>🌐 Website</b></a>
+</p>
+
+
+<p align="center">
   <img src="assets/readme/zh/hero.png" alt="osu! Aura — osu!standard 灵动岛覆盖层" width="100%" />
 </p>
 

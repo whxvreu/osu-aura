@@ -8,6 +8,11 @@
 </p>
 
 <p align="center">
+  <a href="https://whxvreu.github.io/osu-aura/"><b>🌐 Website</b></a>
+</p>
+
+
+<p align="center">
   <img src="assets/readme/ja/hero.png" alt="osu! Aura — osu!standard 用 Dynamic Island オーバーレイ" width="100%" />
 </p>
 
