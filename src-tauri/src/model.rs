@@ -198,9 +198,38 @@ pub struct TabletAdvice {
     pub edge_share: f32,
 }
 
+/// Version of Analyzer metric definitions/contracts. Bumped when formulas or
+/// semantics change in a way that makes old/new reports incomparable.
+pub const ANALYZER_METRIC_VERSION: u32 = 2;
+
+/// Provenance and estimate/verification metadata for a report.
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AnalyzerQuality {
+    /// "estimated" | "verified" | "demo"
+    pub label: String,
+    /// Where the timeline/clock came from ("memory_audio_time", "memory_play_time",
+    /// "replay_frames", "demo", or empty if unknown).
+    pub clock_source: String,
+    /// Where per-note events came from ("live_memory", "replay_frames", "demo").
+    pub notes_source: String,
+    /// Whether estimated counts equal the official/header/memory counters, if known.
+    pub counts_match: Option<bool>,
+    pub official_notes: Option<u32>,
+    pub official_hits: Option<u32>,
+    pub official_misses: Option<u32>,
+    pub estimated_notes: u32,
+    pub estimated_hits: u32,
+    pub estimated_misses: u32,
+}
+
 #[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Analyzer {
+    /// Version of the metric/semantics definitions used for this report.
+    pub metric_version: u32,
+    /// Provenance / estimate-vs-official counters metadata.
+    pub quality: AnalyzerQuality,
     /// "live" | "demo" | "replay"
     pub source: String,
     pub active: bool,

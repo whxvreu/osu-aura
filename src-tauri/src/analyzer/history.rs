@@ -35,6 +35,8 @@ pub struct HistoryEntry {
 #[derive(Clone, Serialize, Deserialize, Default, Debug)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AnalyzerHistory {
+    /// Schema/history version; old files without it are treated as legacy (1).
+    pub version: u32,
     pub next_id: u64,
     pub sessions: Vec<SessionRecord>,
 }
@@ -52,6 +54,16 @@ impl AnalyzerHistory {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        if h.version == 0 {
+            // Legacy files had no version field. Keep them readable but mark
+            // them with the old schema version so new reports are not silently
+            // treated as produced by the current metric definitions.
+            h.version = if h.sessions.is_empty() {
+                crate::model::ANALYZER_METRIC_VERSION
+            } else {
+                1
+            };
+        }
         if h.next_id == 0 {
             h.next_id = h.sessions.iter().map(|s| s.id).max().unwrap_or(0) + 1;
         }
@@ -69,6 +81,7 @@ impl AnalyzerHistory {
 
     /// Adds a session, keeps the newest `MAX_SESSIONS` ones and returns its id.
     pub fn push(&mut self, mut summary: Analyzer, mut notes: Vec<AnalyzerNote>) -> u64 {
+        self.version = crate::model::ANALYZER_METRIC_VERSION;
         let id = self.next_id.max(1);
         self.next_id = id + 1;
         if notes.len() > MAX_NOTES_PER_SESSION {
@@ -108,5 +121,35 @@ impl AnalyzerHistory {
     #[allow(dead_code)]
     pub fn clear(&mut self) {
         self.sessions.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_history_files_get_schema_version() {
+        let dir = std::env::temp_dir().join(format!("aura_hist_test_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("h.json");
+        // Old format without a version field.
+        fs::write(
+            &path,
+            r#"{"nextId":2,"sessions":[{"id":1,"savedAt":1,"summary":{"notes":3},"notes":[]}]}"#,
+        )
+        .unwrap();
+        let mut h = AnalyzerHistory::load(&path);
+        assert_eq!(h.version, 1);
+        assert_eq!(h.next_id, 2);
+        assert_eq!(h.sessions.len(), 1);
+
+        let id = h.push(Analyzer::default(), Vec::new());
+        assert_eq!(id, 2);
+        assert_eq!(h.version, crate::model::ANALYZER_METRIC_VERSION);
+        h.save(&path);
+        let reloaded = AnalyzerHistory::load(&path);
+        assert_eq!(reloaded.version, crate::model::ANALYZER_METRIC_VERSION);
+        assert_eq!(reloaded.sessions.len(), 2);
     }
 }

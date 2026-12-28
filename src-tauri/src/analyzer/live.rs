@@ -3,7 +3,8 @@ use super::history::{HistoryEntry, MIN_NOTES_TO_ARCHIVE};
 use super::{cursor, tablet};
 use crate::hub::AppState;
 use crate::model::{
-    Analyzer, AnalyzerNote, AnalyzerReport, DetectResult, TabletAdvice, TabletAreaPrefs,
+    Analyzer, AnalyzerNote, AnalyzerQuality, AnalyzerReport, DetectResult, TabletAdvice,
+    TabletAreaPrefs, ANALYZER_METRIC_VERSION,
 };
 use std::collections::HashMap;
 use std::path::Path;
@@ -41,6 +42,8 @@ pub struct Feed<'a> {
     pub map_title: &'a str,
     pub songs_dir: &'a Path,
     pub hit_errors: &'a [i32],
+    /// Official stable counters from memory at this tick: (300, 100, 50, miss).
+    pub official: (i32, i32, i32, i32),
     pub now: Instant,
     pub pid: u32,
 }
@@ -68,6 +71,10 @@ pub struct AnalyzerSession {
     prev_press_instant: Option<Instant>,
     /// Last seen hit_errors length, kept even while idle (for reset).
     seen_errors_len: usize,
+    /// Latest official stable counters from memory: (300, 100, 50, miss).
+    official: [u32; 4],
+    /// Which memory clock is currently used ("memory_audio_time"/"memory_play_time").
+    clock_source: String,
 }
 
 impl Default for AnalyzerSession {
@@ -90,6 +97,8 @@ impl Default for AnalyzerSession {
             last_obj: None,
             prev_press_instant: None,
             seen_errors_len: 0,
+            official: [0; 4],
+            clock_source: String::new(),
         }
     }
 }
@@ -109,6 +118,40 @@ fn round2(v: f32) -> f32 {
 
 fn round3(v: f32) -> f32 {
     (v * 1000.0).round() / 1000.0
+}
+
+pub(super) fn build_quality(
+    notes: &[AnalyzerNote],
+    label: &str,
+    clock_source: &str,
+    notes_source: &str,
+    official: Option<(u32, u32, u32, u32)>,
+) -> AnalyzerQuality {
+    let hits = notes.iter().filter(|n| n.verdict != "miss").count() as u32;
+    let est_notes = notes.len() as u32;
+    let mut q = AnalyzerQuality {
+        label: label.to_string(),
+        clock_source: clock_source.to_string(),
+        notes_source: notes_source.to_string(),
+        counts_match: None,
+        official_notes: None,
+        official_hits: None,
+        official_misses: None,
+        estimated_notes: est_notes,
+        estimated_hits: hits,
+        estimated_misses: est_notes - hits,
+    };
+    if let Some((c300, c100, c50, miss)) = official {
+        let official_hits = c300 + c100 + c50;
+        let official_notes = official_hits + miss;
+        q.official_notes = Some(official_notes);
+        q.official_hits = Some(official_hits);
+        q.official_misses = Some(miss);
+        q.counts_match = Some(
+            official_notes == est_notes && official_hits == hits && miss == est_notes - hits,
+        );
+    }
+    q
 }
 
 /// Builds the summary shown in the overlay and the report window.
@@ -161,6 +204,8 @@ pub fn summarize(
     let advice = tablet::advise(notes, area);
     let recent: Vec<AnalyzerNote> = notes.iter().rev().take(12).rev().cloned().collect();
     Analyzer {
+        metric_version: ANALYZER_METRIC_VERSION,
+        quality: build_quality(notes, "estimated", "", "", None),
         source: "live".into(),
         active,
         map_name: map_name.to_string(),
@@ -262,6 +307,17 @@ impl AnalyzerSession {
         self.last_play_time = f.play_time;
         self.last_clock = clock_of(f);
         self.retries = f.retries;
+        self.official = [
+            f.official.0.max(0) as u32,
+            f.official.1.max(0) as u32,
+            f.official.2.max(0) as u32,
+            f.official.3.max(0) as u32,
+        ];
+        self.clock_source = if f.audio_time.is_some() {
+            "memory_audio_time".into()
+        } else {
+            "memory_play_time".into()
+        };
         self.active = true;
         self.next_index = 0;
         if let Some(m) = &self.map {
@@ -413,6 +469,17 @@ impl AnalyzerSession {
     fn handle(&mut self, f: &Feed) {
         let sig = format!("{}|{}|{}", f.folder, f.osu_file, f.mods);
         let errors_len = f.hit_errors.len();
+        self.official = [
+            f.official.0.max(0) as u32,
+            f.official.1.max(0) as u32,
+            f.official.2.max(0) as u32,
+            f.official.3.max(0) as u32,
+        ];
+        self.clock_source = if f.audio_time.is_some() {
+            "memory_audio_time".into()
+        } else {
+            "memory_play_time".into()
+        };
         if self.will_restart(f) {
             self.begin(f, &sig);
         }
@@ -474,10 +541,27 @@ impl AnalyzerSession {
     pub fn summary(&self, area: Option<&TabletAreaPrefs>) -> Analyzer {
         let mut a = summarize(&self.notes, self.active, &self.map_title, area);
         a.source = "live".into();
+        let official_total = self.official.iter().sum::<u32>();
+        a.quality = build_quality(
+            &self.notes,
+            "estimated",
+            &self.clock_source,
+            "live_memory",
+            if official_total > 0 {
+                Some((
+                    self.official[0],
+                    self.official[1],
+                    self.official[2],
+                    self.official[3],
+                ))
+            } else {
+                None
+            },
+        );
         if let Some(m) = &self.map {
-            a.win300 = (m.win300 * 10.0).round() / 10.0;
-            a.win100 = (m.win100 * 10.0).round() / 10.0;
-            a.win50 = (m.win50 * 10.0).round() / 10.0;
+            a.win300 = m.win300;
+            a.win100 = m.win100;
+            a.win50 = m.win50;
         }
         a
     }
@@ -771,6 +855,7 @@ fn demo_summary(area: Option<&TabletAreaPrefs>, tick: u64) -> Analyzer {
     let notes = demo_notes(tick);
     let mut a = summarize(&notes, true, "Demo map", Some(area.unwrap_or(&demo_area())));
     a.source = "demo".into();
+    a.quality = build_quality(&notes, "demo", "demo", "demo", None);
     a.win300 = 32.0;
     a.win100 = 76.0;
     a.win50 = 120.0;
@@ -801,10 +886,10 @@ fn analyzer_report_impl(state: &AppState) -> AnalyzerReport {
     if state.demo_mode.load(std::sync::atomic::Ordering::Relaxed) {
         let notes = demo_notes(demo_tick());
         let area = area.unwrap_or_else(demo_area);
-        return AnalyzerReport {
-            summary: summarize(&notes, true, "Demo map", Some(&area)),
-            notes,
-        };
+        let mut summary = summarize(&notes, true, "Demo map", Some(&area));
+        summary.source = "demo".into();
+        summary.quality = build_quality(&notes, "demo", "demo", "demo", None);
+        return AnalyzerReport { summary, notes };
     }
     let sess = state
         .analyzer
@@ -962,17 +1047,10 @@ fn analyze_latest_replay_impl(app: &AppHandle) -> Result<AnalyzerReport, String>
 #[tauri::command]
 pub async fn detect_tablet_area(app: AppHandle) -> DetectResult {
     tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
-        let res = tablet::detect();
-        if let Some(found) = &res.found {
-            {
-                if let Ok(mut prefs) = state.prefs.lock() {
-                    prefs.tablet_area = Some(found.clone());
-                }
-            }
-            state.save_prefs();
-        }
-        res
+        let _state = app.state::<AppState>();
+        // Detection is read-only: the user must confirm/save the area from the
+        // analyzer UI before it is written to settings.
+        tablet::detect()
     })
     .await
     .unwrap_or_else(|_| DetectResult {
@@ -1068,6 +1146,7 @@ mod tests {
                 map_title: "Test",
                 songs_dir: &songs,
                 hit_errors: &errs,
+                official: (0, 0, 0, 0),
                 now: base,
                 pid: 0,
             };
@@ -1179,6 +1258,7 @@ mod tests {
                     map_title: "sim",
                     songs_dir: &songs,
                     hit_errors: &errors,
+                    official: (0, 0, 0, 0),
                     now: base + Duration::from_millis(tt.round() as u64),
                     pid,
                 };
@@ -1253,6 +1333,7 @@ mod tests {
                 map_title: "Test DT",
                 songs_dir: &songs,
                 hit_errors: &errors,
+                official: (0, 0, 0, 0),
                 now,
                 pid: 0,
             };
@@ -1261,6 +1342,20 @@ mod tests {
         assert_eq!(sess.notes.len(), 1);
         assert!((sess.notes[0].time_ms - 1000.0).abs() < 0.1);
         assert_eq!(sess.notes[0].verdict, "300");
+    }
+
+    #[test]
+    fn quality_compares_estimated_and_official_counts() {
+        let mut n = AnalyzerNote::default();
+        n.verdict = "300".into();
+        let ok = build_quality(&[n.clone()], "estimated", "replay_frames", "replay_frames", Some((1, 0, 0, 0)));
+        assert_eq!(ok.counts_match, Some(true));
+        assert_eq!(ok.official_notes, Some(1));
+        let mismatch = build_quality(&[n.clone()], "estimated", "replay_frames", "replay_frames", Some((0, 0, 0, 1)));
+        assert_eq!(mismatch.counts_match, Some(false));
+        assert_eq!(mismatch.official_notes, Some(1));
+        let unknown = build_quality(&[n], "demo", "demo", "demo", None);
+        assert_eq!(unknown.counts_match, None);
     }
 
     #[test]

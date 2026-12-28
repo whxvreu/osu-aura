@@ -1,4 +1,4 @@
-import type { TabletAdvice } from "./types";
+import type { AnalyzerQuality, TabletAdvice } from "./types";
 import type { Lang } from "./store";
 
 export function fmtMm(v: number): string {
@@ -8,6 +8,37 @@ export function fmtMm(v: number): string {
 export function signed(v: number, digits = 1): string {
   const s = v.toFixed(digits);
   return v > 0 ? `+${s}` : s;
+}
+
+export function qualityLabel(q: AnalyzerQuality | undefined, lang: Lang): string {
+  if (!q || !q.label) return "";
+  const ru = lang !== "en";
+  const base =
+    q.label === "demo"
+      ? ru ? "демо" : "demo"
+      : q.label === "verified"
+        ? ru ? "проверено" : "verified"
+        : ru ? "оценка" : "estimate";
+  if (q.countsMatch === true) {
+    return ru ? `${base} · счётчики совпали` : `${base} · counts match`;
+  }
+  if (q.countsMatch === false) {
+    return ru ? `${base} · счётчики расходятся` : `${base} · counts differ`;
+  }
+  return base;
+}
+
+export function qualityTitle(q: AnalyzerQuality | undefined, lang: Lang): string {
+  if (!q) return "";
+  const ru = lang !== "en";
+  const parts: string[] = [];
+  if (q.clockSource) parts.push(`${ru ? "часы" : "clock"}: ${q.clockSource}`);
+  if (q.notesSource) parts.push(`${ru ? "события" : "events"}: ${q.notesSource}`);
+  parts.push(`${ru ? "оценка" : "estimate"}: ${q.estimatedHits}/${q.estimatedNotes}`);
+  if (q.officialNotes != null) {
+    parts.push(`${ru ? "официально" : "official"}: ${q.officialHits ?? "—"}/${q.officialNotes}`);
+  }
+  return parts.join(" · ");
 }
 
 export function sourceLabel(source: string, lang: Lang): string {
@@ -59,11 +90,15 @@ export function adviceHeadline(a: TabletAdvice, lang: Lang): string {
 
 export function adviceWhy(a: TabletAdvice, lang: Lang, withNumbers = true): string {
   const ru = lang !== "en";
-  const nums = withNumbers
-    ? ru
-      ? ` Нагрузка скорости ${Math.round(a.speedPressure * 100)}%, точности ${Math.round(a.precisionPressure * 100)}% · поздних ${Math.round(a.lateShare * 100)}%, у края ${Math.round(a.edgeShare * 100)}%.`
-      : ` Speed pressure ${Math.round(a.speedPressure * 100)}%, precision pressure ${Math.round(a.precisionPressure * 100)}% · late ${Math.round(a.lateShare * 100)}%, edge hits ${Math.round(a.edgeShare * 100)}%.`
-    : "";
+  const disclaimer = ru
+    ? " Эвристика (экспериментально), не доказанная причинная связь."
+    : " Heuristic (experimental), not a proven causal relationship.";
+  const nums =
+    (withNumbers
+      ? ru
+        ? ` Нагрузка скорости ${Math.round(a.speedPressure * 100)}%, точности ${Math.round(a.precisionPressure * 100)}% · поздних ${Math.round(a.lateShare * 100)}%, у края ${Math.round(a.edgeShare * 100)}%.`
+        : ` Speed pressure ${Math.round(a.speedPressure * 100)}%, precision pressure ${Math.round(a.precisionPressure * 100)}% · late ${Math.round(a.lateShare * 100)}%, edge hits ${Math.round(a.edgeShare * 100)}%.`
+      : "") + disclaimer;
   switch (a.code) {
     case "no_area":
       return ru

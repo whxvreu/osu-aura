@@ -128,7 +128,22 @@ export interface AnalyzerHistoryEntry {
   summary: AnalyzerSummary;
 }
 
+export interface AnalyzerQuality {
+  label: string;
+  clockSource: string;
+  notesSource: string;
+  countsMatch: boolean | null;
+  officialNotes: number | null;
+  officialHits: number | null;
+  officialMisses: number | null;
+  estimatedNotes: number;
+  estimatedHits: number;
+  estimatedMisses: number;
+}
+
 export interface AnalyzerSummary {
+  metricVersion?: number;
+  quality?: AnalyzerQuality;
   source: string;
   active: boolean;
   mapName: string;
@@ -193,6 +208,19 @@ export const EMPTY_ADVICE: TabletAdvice = {
 };
 
 export const EMPTY_ANALYZER: AnalyzerSummary = {
+  metricVersion: 2,
+  quality: {
+    label: "",
+    clockSource: "",
+    notesSource: "",
+    countsMatch: null,
+    officialNotes: null,
+    officialHits: null,
+    officialMisses: null,
+    estimatedNotes: 0,
+    estimatedHits: 0,
+    estimatedMisses: 0,
+  },
   source: "live",
   active: false,
   mapName: "",

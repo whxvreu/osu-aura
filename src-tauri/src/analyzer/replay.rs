@@ -875,10 +875,22 @@ pub fn analyze_file(
     a.win300 = map.win300;
     a.win100 = map.win100;
     a.win50 = map.win50;
+    a.metric_version = crate::model::ANALYZER_METRIC_VERSION;
     // Per-note verdicts are estimates reconstructed from replay frames; the
-    // summary counts stay consistent with `notes` instead of silently mixing in
-    // the `.osr` header totals (header counts are kept separately by callers
-    // that need them).
+    // summary counts stay consistent with `notes`; official `.osr` header
+    // counters are exposed separately in quality metadata for comparison.
+    a.quality = super::live::build_quality(
+        &notes,
+        "estimated",
+        "replay_frames",
+        "replay_frames",
+        Some((
+            hdr.count300 as u32,
+            hdr.count100 as u32,
+            hdr.count50 as u32,
+            hdr.count_miss as u32,
+        )),
+    );
     let _ = hdr.max_combo;
     Ok(AnalyzerReport {
         summary: a,

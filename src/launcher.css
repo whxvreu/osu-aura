@@ -1213,6 +1213,13 @@
   color: rgba(245, 245, 247, 0.5);
 }
 
+.an-quality {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0 8px;
+}
+
 .an-mapname {
   font-size: 12.5px;
   font-weight: 600;

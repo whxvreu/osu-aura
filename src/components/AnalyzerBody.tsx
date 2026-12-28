@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
-import { adviceHeadline, adviceWhy, fmtMm, signed, sourceLabel } from "../analyzerText";
+import {
+  adviceHeadline,
+  adviceWhy,
+  fmtMm,
+  qualityLabel,
+  qualityTitle,
+  signed,
+  sourceLabel,
+} from "../analyzerText";
 import { dict, useLang } from "../i18n";
 import type {
   AnalyzerHistoryEntry,
@@ -42,7 +50,8 @@ const RU = {
   autoDetect: "Определить автоматически",
   detecting: "Определяю…",
   detectNone: "Автоопределение не нашло область — введи её вручную.",
-  detectFound: (src: string) => `Найдено: ${src}`,
+  detectFound: (src: string) => `Найдено: ${src} — нажми «Сохранить», чтобы применить`,
+  experimental: "экспериментально",
   source: "Источник",
   speedPressure: "Скорость",
   precisionPressure: "Точность",
@@ -108,7 +117,8 @@ const EN: typeof RU = {
   autoDetect: "Auto-detect",
   detecting: "Detecting…",
   detectNone: "Auto-detect found no area — enter it manually.",
-  detectFound: (src: string) => `Found: ${src}`,
+  detectFound: (src: string) => `Found: ${src} — press “Save” to apply`,
+  experimental: "experimental",
   source: "Source",
   speedPressure: "Speed",
   precisionPressure: "Precision",
@@ -416,6 +426,14 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
           ) : (
             <>
               {summary.mapName && <div className="an-mapname">{summary.mapName}</div>}
+              {summary.quality?.label && (
+                <div className="an-quality" title={qualityTitle(summary.quality, lang)}>
+                  <span className="an-chip">{qualityLabel(summary.quality, lang)}</span>
+                  {summary.metricVersion != null && (
+                    <span className="an-chip">v{summary.metricVersion}</span>
+                  )}
+                </div>
+              )}
               {isHistory && selectedEntry && (
                 <div className="an-mapdate">{fmtDay(selectedEntry.savedAt, lang)}</div>
               )}
@@ -556,7 +574,7 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
                 <div className="an-advice__headline">{adviceHeadline(advice, lang)}</div>
                 <p className="an-advice__why">{adviceWhy(advice, lang, true)}</p>
                 <div className="an-advice__basis">
-                  {T.adviceBasis(advice.sessions ?? 0, advice.notes ?? 0)}
+                  {T.adviceBasis(advice.sessions ?? 0, advice.notes ?? 0)} · {T.experimental}
                 </div>
               </div>
               <div className="an-pressure">

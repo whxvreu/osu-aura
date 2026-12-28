@@ -1137,6 +1137,7 @@ pub fn spawn_state_loop(app: AppHandle) {
                                     map_title: &map_title,
                                     songs_dir: songs_dir.as_path(),
                                     hit_errors: &g.hit_errors,
+                                    official: (g.hit300, g.hit100, g.hit50, g.hit_miss),
                                     now: read_at,
                                     pid,
                                 };
