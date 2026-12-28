@@ -582,6 +582,47 @@ fn track_nearest(track: &[(f64, f32, f32)], t: f64, max_dt: f64) -> Option<(f32,
     best.map(|b| b.1)
 }
 
+/// Approximate cursor position uncertainty (osu! px) at map time `t` from the
+/// replay frame cadence and local cursor speed: `speed * (neighbour_gap / 2)
+/// + 0.5 px`. Replay frames are sampled at ~60 Hz (quantised), so fast flicks
+/// carry a larger uncertainty between frames.
+fn frame_uncertainty(track: &[(f64, f32, f32)], t: f64) -> Option<f32> {
+    if track.is_empty() {
+        return None;
+    }
+    let idx = track.partition_point(|p| p.0 < t);
+    let mut ci = idx.min(track.len() - 1);
+    if idx > 0 && (track[idx - 1].0 - t).abs() < (track[ci].0 - t).abs() {
+        ci = idx - 1;
+    }
+    let cur = track[ci];
+    if (cur.0 - t).abs() > 120.0 {
+        return None;
+    }
+    let mut speed = 0.0f64; // osu px per map-time ms
+    let mut gap = 0.0f64;
+    if ci > 0 {
+        let p = track[ci - 1];
+        let dt = cur.0 - p.0;
+        if dt > 0.05 && dt < 200.0 {
+            let d = ((cur.1 - p.1).powi(2) + (cur.2 - p.2).powi(2)).sqrt() as f64;
+            speed = speed.max(d / dt);
+            gap += dt;
+        }
+    }
+    if ci + 1 < track.len() {
+        let n = track[ci + 1];
+        let dt = n.0 - cur.0;
+        if dt > 0.05 && dt < 200.0 {
+            let d = ((n.1 - cur.1).powi(2) + (n.2 - cur.2).powi(2)).sqrt() as f64;
+            speed = speed.max(d / dt);
+            gap += dt;
+        }
+    }
+    let unc = speed * gap * 0.5 + 0.5;
+    Some(unc.clamp(0.5, 250.0) as f32)
+}
+
 fn peak_between(track: &[(f64, f32, f32)], from: f64, to: f64, speed: f64) -> Option<f32> {
     if to <= from || track.len() < 2 {
         return None;
@@ -723,6 +764,7 @@ pub fn analyze_frames(
             let dy = p.y - obj.y;
             let aim_px = (dx * dx + dy * dy).sqrt();
             let aim_r = aim_px / obj.radius.max(1.0);
+            let aim_uncertainty_px = frame_uncertainty(&track, p.t).map(round2);
             let peak = prev_time
                 .map(|pt| peak_between(&track, pt, p.t, map.speed))
                 .unwrap_or(None);
@@ -732,9 +774,9 @@ pub fn analyze_frames(
                 "unknown"
             } else if aim_r > 0.85 {
                 "edge"
-            } else if err_f > 8.0 {
+            } else if err_f > 0.0 {
                 "late"
-            } else if err_f < -8.0 {
+            } else if err_f < 0.0 {
                 "early"
             } else {
                 ""
@@ -754,6 +796,7 @@ pub fn analyze_frames(
                 aim_r: Some(round3(aim_r)),
                 aim_dx: Some(round2(dx)),
                 aim_dy: Some(round2(dy)),
+                aim_uncertainty_px,
                 jump_dist,
                 jump_time,
                 peak_speed: peak,
@@ -765,6 +808,7 @@ pub fn analyze_frames(
             }
         } else {
             let pos = track_nearest(&track, obj.time_ms, 120.0);
+            let aim_uncertainty_px = frame_uncertainty(&track, obj.time_ms).map(round2);
             let (aim_px, aim_r, aim_dx, aim_dy) = match pos {
                 Some((cx, cy)) => {
                     let dx = cx - obj.x;
@@ -779,10 +823,11 @@ pub fn analyze_frames(
                 }
                 None => (None, None, None, None),
             };
-            // Only report an evidence-backed coarse class; the cause of a miss
-            // (timing vs key vs notelock) cannot be proven from one cursor sample.
-            let reason = match aim_px {
-                Some(d) if d > obj.radius * 1.10 => "not_reached",
+            // Evidence class only: cursor distance beyond the circle radius
+            // after subtracting position uncertainty. Not a proven cause of
+            // the miss (timing/key/notelock remain unknown from this alone).
+            let reason = match (aim_px, aim_uncertainty_px) {
+                (Some(d), Some(u)) if d - u > obj.radius => "not_reached",
                 _ => "unknown",
             };
             notes.push(AnalyzerNote {
@@ -796,6 +841,7 @@ pub fn analyze_frames(
                 aim_r,
                 aim_dx,
                 aim_dy,
+                aim_uncertainty_px,
                 jump_dist,
                 jump_time,
                 peak_speed: None,
@@ -995,6 +1041,18 @@ mod tests {
         let frames = parse_frames(raw, 0.0);
         assert_eq!(frames.len(), 2);
         assert!((frames[1].time_ms - 10.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn frame_uncertainty_scales_with_speed() {
+        let still = [(0.0, 100.0, 100.0), (16.0, 100.0, 100.0), (32.0, 100.0, 100.0)];
+        let fast = [(0.0, 100.0, 100.0), (16.0, 140.0, 100.0), (32.0, 180.0, 100.0)];
+        let u_still = frame_uncertainty(&still, 16.0).unwrap();
+        let u_fast = frame_uncertainty(&fast, 16.0).unwrap();
+        assert!(u_still < 1.0, "u_still={u_still}");
+        // 40 px / 16 ms = 2.5 px/ms; neighbour gap = 16 + 16 = 32 ms.
+        // 2.5 * 32 * 0.5 + 0.5 = 40.5 px.
+        assert!((u_fast - 40.5).abs() < 1.0, "u_fast={u_fast}");
     }
 
     fn temp_map(name: &str, body: &str) -> std::path::PathBuf {

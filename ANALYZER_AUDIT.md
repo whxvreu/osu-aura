@@ -460,3 +460,38 @@ hub.rs Snapshot.analyzer ──(Tauri state emit, 33 мс в игре / 200 / 50
 8. **Persistence/History**: версия схемы, сырые данные, метаданные, пересчёт, миграции; исправить агрегацию/перезапись history summary.
 9. **Tablet Advisor 2.0**: только после валидированной модели/пилота; до этого — `experimental`/отключён, с abstain и без причинных обещаний; отдельно починить auto-detect.
 10. **UI/производительность/финальная верификация**: async-команды, polling, метки достоверности, синхронизация UR виджета и Analyzer, сквозные live/replay тесты на реальных данных.
+
+---
+
+## 11. Статус реализации Analyzer 2.0 (обновляется)
+
+### Milestone 1 (v1.1.2)
+- Beatmap: stable hit windows (`80−6OD` и т.д., округление, строгое `<`), EZ/HR модификаторы OD/CS, slider leniency/ScoreV2, ранний offset 24 мс для format < 5, подсчёт объектов/spinner.
+- Replay: строгий legacy-decoder (seed `-12345`, dummy `(256,-500)`, отрицательные дельты как часть timeline, backwards drop, дробные дельты, beatmap offset), сверка summary с `notes`, `analyze_latest` не подставляет чужой `.osr`.
+- Live: judgement через `map.judge`, miss reason `unknown` вместо `timing`.
+
+### Milestone 2 (v1.1.3)
+- Эмпирическая проверка 699 локальных `.osr`: кадры реплея идут в map-time (DT ~25 мс/кадр, HT ~12.5 мс/кадр). Убрано деление времени объектов на speed; DT/HT меняют только real-time скорость (`map_to_real_ms`, `real_time_window_ms`).
+- Live `instant_before` пересчитывает map-time → wall-clock с учётом speed для выборки курсора; `peak_speed` пересчитывает в реальные px/s.
+- `cursor.rs`: `timeBeginPeriod(1)`, кольцо 8192, `between` до 4096 сэмплов, планирование по дедлайнам.
+- `analyzer_report`, `analyze_latest_replay`, `detect_tablet_area` вынесены в `spawn_blocking`.
+
+### Milestone 3 (v1.1.4)
+- `ANALYZER_METRIC_VERSION`, `Analyzer.quality`: `label` (estimated/demo), `clockSource`, `notesSource`, `countsMatch`, official vs estimated counts. Live сверяет счётчики stable из памяти; replay — с хедером `.osr`.
+- `AnalyzerHistory.version`: старые файлы помечаются v1, новые — версия метрик.
+- Автоопределение планшета только читает конфиги; сохраняет пользователь кнопкой «Сохранить».
+- Совет по планшету помечен как experimental; добавлена оговорка об отсутствии доказанной причинной связи.
+
+### Milestone 4 (v1.1.5, текущий)
+- **Beatmap object model**: `HitObject.end_time_ms/repeats/pixel_length`; парсинг `SliderMultiplier`, `[TimingPoints]` (uninherited beat length + inherited SV `-beatLength/100`), длительность слайдера с учётом повторов, список `spinners` с явным `endTime`. Тесты на SV/повторы/спиннер.
+- **Statistics (`analyzer::stats`)**: явные определения — population σ (делитель n), UR = 10σ, mean CI95 (t-квантиль), UR CI95 (приближение Wilson–Hilferty по χ²), p50/p90/p99 `|error|` линейной интерполяцией, early/late по точному знаку, статусы `ok` / `insufficient_data` (<10 нот) / `no_data`. UI показывает `—` для недостоверных распределений и подсказку с n/CI.
+- **Spatial uncertainty**: `AnalyzerNote.aim_uncertainty_px` — оценка `speed * (gap/2) + 0.5 px` по каденции сэмплов/кадров и локальной скорости курсора (live — кольцо курсора, replay — соседние кадры). `not_reached` теперь выставляется только если `distance − uncertainty > radius`; иначе `unknown` (не доказанная причина).
+- **reason late/early** приведён к точному знаку ошибки (убрана эвристика ±8 мс и в core, и в UI-фильтрах); demo-ноты согласованы.
+
+### Ещё не проверено/не сделано (честно)
+- Семантика `hit_errors`/`audio_time`/`play_time`/`retries` на живой osu!stable всё ещё не подтверждена контролируемым забегом; `countsMatch` — метаданные, не гарантия.
+- Полные правила слайдеров (тики/концы/повторы judgement), notelock, spinner judgement и учёт слайдеров в notes не реализованы — только метаданные длительности/повторов.
+- Tablet Advisor остаётся экспериментальной эвристикой без валидированной модели/abstain по данным; причинные тексты заменены оговоркой, но модель не переписана.
+- Пространственная неопределённость — приближённая оценка (не статистический доверительный интервал); калибровка playfield/DPI не проверена на реальном окне.
+- История пока не хранит сырые данные/манифест окружения; пересчёт метрик из архива ограничен.
+- Live/replay parity на одном и том же забеге не проверялась.

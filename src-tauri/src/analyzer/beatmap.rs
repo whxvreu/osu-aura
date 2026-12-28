@@ -17,6 +17,7 @@ impl ObjKind {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct HitObject {
     /// Start time on the map/audio clock (stable gameplay clock), milliseconds.
@@ -26,11 +27,18 @@ pub struct HitObject {
     /// at 60 fps). Real-time conversions are done only where wall-clock Instant
     /// alignment is needed (live cursor sampling, movement speed).
     pub time_ms: f64,
+    /// End time on the map clock (equal to `time_ms` for circles; computed
+    /// length/repeat duration for sliders; total duration for spinners).
+    pub end_time_ms: f64,
     /// Centre in osu! playfield pixels (512 x 384).
     pub x: f32,
     pub y: f32,
     pub kind: ObjKind,
     pub radius: f32,
+    /// Slider repeat count including the first span (1 for circles/spinners).
+    pub repeats: u32,
+    /// Slider path length in osu! pixels (0 for circles/spinners).
+    pub pixel_length: f64,
 }
 
 #[allow(dead_code)]
@@ -38,6 +46,8 @@ pub struct HitObject {
 pub struct ParsedMap {
     /// Circles and slider heads (these can produce a per-object hit error).
     pub objects: Vec<HitObject>,
+    /// Parsed spinners (timing metadata only; not part of `objects`).
+    pub spinners: Vec<HitObject>,
     /// Number of parsed hit objects including spinners.
     pub object_count_total: usize,
     pub circle_count: usize,
@@ -133,6 +143,7 @@ pub fn stable_windows(od_eff: f32) -> (f32, f32, f32) {
 /// Real-time (wall-clock) half-window corresponding to a map-time window.
 /// Exposed for UI/diagnostics; judgements compare map-time errors to map-time
 /// windows directly.
+#[allow(dead_code)]
 pub fn real_time_window_ms(map_window_ms: f32, speed: f64) -> f64 {
     let speed = if speed.is_finite() && speed > 0.0 {
         speed
@@ -201,10 +212,45 @@ impl ParsedMap {
     }
 }
 
+struct RawObj {
+    time: f64,
+    end_time: f64,
+    x: f32,
+    y: f32,
+    kind: ObjKind,
+    repeats: u32,
+    pixel_length: f64,
+}
+
+/// Computes the slider velocity beat-length multiplier (1.0 for the default
+/// 1x slider velocity) and base beat length at a given map time from the
+/// sorted timing points:
+///   - uninherited point: positive `beatLength` in ms per beat;
+///   - inherited point: negative `beatLength = -100 / sliderVelocity`, so the
+///     per-beat time is scaled by `-beatLength / 100`.
+fn timing_at(points: &[(f64, f64, bool)], t: f64) -> (f64, f64) {
+    let mut base_beat = 500.0f64;
+    let mut beat_mul = 1.0f64;
+    for &(offset, beat, uninherited) in points {
+        if offset > t {
+            break;
+        }
+        if uninherited {
+            if beat > 0.0 {
+                base_beat = beat;
+            }
+            beat_mul = 1.0;
+        } else if beat < 0.0 {
+            beat_mul = -beat / 100.0;
+        }
+    }
+    (base_beat, beat_mul)
+}
+
 /// Parses circles, sliders and spinners from an `.osu` file with the given mods
-/// applied. `objects` contains only circles and sliders (heads), because
-/// spinners do not produce per-object standard hit errors in the current
-/// Analyzer note model; full counts are kept in `*_count`.
+/// applied. `objects` contains circles and sliders (heads, with slider length
+/// and computed duration); spinners are kept in `spinners` with their duration
+/// and are not treated as per-note hit windows yet.
 pub fn parse(path: &Path, mods: u32) -> Option<ParsedMap> {
     let bytes = std::fs::read(path).ok()?;
     let text = String::from_utf8_lossy(&bytes);
@@ -216,7 +262,9 @@ pub fn parse(path: &Path, mods: u32) -> Option<ParsedMap> {
     let mut format_version: u32 = 14;
     let mut cs = 5.0f32;
     let mut od = 5.0f32;
-    let mut raw_objects: Vec<(f64, f32, f32, ObjKind)> = Vec::new();
+    let mut slider_multiplier = 1.4f32;
+    let mut timing_points: Vec<(f64, f64, bool)> = Vec::new();
+    let mut raw_objects: Vec<RawObj> = Vec::new();
     let mut circle_count = 0usize;
     let mut slider_count = 0usize;
     let mut spinner_count = 0usize;
@@ -255,9 +303,23 @@ pub fn parse(path: &Path, mods: u32) -> Option<ParsedMap> {
                     match k.trim() {
                         "CircleSize" => cs = val,
                         "OverallDifficulty" => od = val,
+                        "SliderMultiplier" => slider_multiplier = val.max(0.1),
                         _ => {}
                     }
                 }
+            }
+            "TimingPoints" => {
+                let parts: Vec<&str> = line.split(',').collect();
+                if parts.len() < 2 {
+                    continue;
+                }
+                let offset: f64 = parts[0].trim().parse().unwrap_or(0.0);
+                let beat: f64 = parts[1].trim().parse().unwrap_or(0.0);
+                let uninherited = parts
+                    .get(6)
+                    .map(|s| s.trim() != "0")
+                    .unwrap_or(beat > 0.0);
+                timing_points.push((offset, beat, uninherited));
             }
             "HitObjects" => {
                 let parts: Vec<&str> = line.split(',').collect();
@@ -268,19 +330,42 @@ pub fn parse(path: &Path, mods: u32) -> Option<ParsedMap> {
                 let y: f32 = parts[1].trim().parse().unwrap_or(192.0);
                 let raw_time: f64 = parts[2].trim().parse().unwrap_or(0.0);
                 let ty: u32 = parts[3].trim().parse().unwrap_or(0);
-                let kind = if ty & 1 != 0 {
+                let (kind, repeats, pixel_length, end_time) = if ty & 1 != 0 {
                     circle_count += 1;
-                    ObjKind::Circle
+                    (ObjKind::Circle, 1, 0.0, raw_time)
                 } else if ty & 2 != 0 {
                     slider_count += 1;
-                    ObjKind::Slider
+                    let repeats = parts
+                        .get(6)
+                        .and_then(|s| s.trim().parse::<u32>().ok())
+                        .unwrap_or(1)
+                        .max(1);
+                    let pixel_length = parts
+                        .get(7)
+                        .and_then(|s| s.trim().parse::<f64>().ok())
+                        .unwrap_or(0.0)
+                        .max(0.0);
+                    (ObjKind::Slider, repeats, pixel_length, raw_time)
                 } else if ty & 8 != 0 {
                     spinner_count += 1;
-                    ObjKind::Spinner
+                    let end_raw = parts
+                        .get(5)
+                        .and_then(|s| s.trim().parse::<f64>().ok())
+                        .unwrap_or(raw_time)
+                        .max(raw_time);
+                    (ObjKind::Spinner, 1, 0.0, end_raw)
                 } else {
                     continue;
                 };
-                raw_objects.push((raw_time, x, y, kind));
+                raw_objects.push(RawObj {
+                    time: raw_time,
+                    end_time,
+                    x,
+                    y,
+                    kind,
+                    repeats,
+                    pixel_length,
+                });
             }
             _ => {}
         }
@@ -293,29 +378,56 @@ pub fn parse(path: &Path, mods: u32) -> Option<ParsedMap> {
     let eff_od = effective_od(od, mods);
     let radius = radius_for_cs(eff_cs);
     let (win300, win100, win50) = stable_windows(eff_od);
-    let timing_offset_ms = if format_version < 5 {
+    let map_offset = if format_version < 5 {
         EARLY_VERSION_TIMING_OFFSET_MS
     } else {
         0.0
     };
+    let timing_offset_ms = map_offset;
+    let timing_points: Vec<(f64, f64, bool)> = {
+        let mut p = timing_points;
+        p.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        p
+    };
 
-    raw_objects.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    raw_objects.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal));
     let mut objects: Vec<HitObject> = Vec::with_capacity(raw_objects.len());
-    for (time, x, y, kind) in raw_objects {
-        if kind == ObjKind::Spinner {
-            continue;
-        }
-        objects.push(HitObject {
-            time_ms: time + timing_offset_ms,
-            x,
-            y,
-            kind,
+    let mut spinners: Vec<HitObject> = Vec::new();
+    for o in raw_objects {
+        // Object times in stable are shifted by the early-version map offset
+        // (24 ms for format < 5); timing lookup happens on map time.
+        let start = o.time + map_offset;
+        let end = if o.kind == ObjKind::Slider {
+            let (base_beat, beat_mul) = timing_at(&timing_points, o.time);
+            let span_ms = (o.pixel_length / (slider_multiplier as f64 * 100.0))
+                * base_beat
+                * beat_mul;
+            start + span_ms * o.repeats as f64
+        } else if o.kind == ObjKind::Spinner {
+            o.end_time + map_offset
+        } else {
+            start
+        };
+        let obj = HitObject {
+            time_ms: start,
+            end_time_ms: end.max(start),
+            x: o.x,
+            y: o.y,
+            kind: o.kind,
             radius,
-        });
+            repeats: o.repeats,
+            pixel_length: o.pixel_length,
+        };
+        if o.kind == ObjKind::Spinner {
+            spinners.push(obj);
+        } else {
+            objects.push(obj);
+        }
     }
 
     Some(ParsedMap {
         objects,
+        spinners,
         object_count_total: circle_count + slider_count + spinner_count,
         circle_count,
         slider_count,
@@ -415,5 +527,30 @@ mod tests {
         assert_eq!(m.format_version, 4);
         assert!((m.timing_offset_ms - 24.0).abs() < 1e-6);
         assert!((m.objects[0].time_ms - 1024.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn slider_duration_timing_points_repeats_and_spinner_end() {
+        // 500 ms beat, SliderMultiplier 1.4: 1 span of 140 px = 1 beat = 500 ms.
+        // Inherited point at 2000 ms with beatLength -50 (SV 2x) halves the
+        // span time; repeat count 2 doubles it. Spinner ends at the explicit
+        // endTime column.
+        let body = "osu file format v14\n[General]\nMode: 0\n[Difficulty]\nCircleSize: 4\nOverallDifficulty: 8\nSliderMultiplier: 1.4\n[TimingPoints]\n0,500,4,2,0,100,1,0\n2000,-50,4,2,0,100,0,0\n[HitObjects]\n100,100,1000,2,0,L|240:100,1,140\n100,100,3000,2,0,L|240:100,2,140\n100,100,5000,8,0,6500\n";
+        let m = map(body);
+        assert_eq!(m.objects.len(), 2);
+        assert_eq!(m.spinners.len(), 1);
+        let first = &m.objects[0];
+        assert_eq!(first.kind, ObjKind::Slider);
+        assert!((first.end_time_ms - 1500.0).abs() < 1.0, "end={}", first.end_time_ms);
+        assert_eq!(first.repeats, 1);
+        assert!((first.pixel_length - 140.0).abs() < 1e-6);
+        // At 3000 ms SV 2x: span = 250 ms, 2 repeats = 500 ms.
+        let second = &m.objects[1];
+        assert_eq!(second.repeats, 2);
+        assert!((second.end_time_ms - 3500.0).abs() < 1.0, "end={}", second.end_time_ms);
+        let sp = &m.spinners[0];
+        assert_eq!(sp.kind, ObjKind::Spinner);
+        assert!((sp.time_ms - 5000.0).abs() < 1e-6);
+        assert!((sp.end_time_ms - 6500.0).abs() < 1e-6);
     }
 }

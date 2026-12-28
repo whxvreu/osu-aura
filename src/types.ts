@@ -91,6 +91,7 @@ export interface AnalyzerNote {
   aimR: number | null;
   aimDx: number | null;
   aimDy: number | null;
+  aimUncertaintyPx?: number | null;
   jumpDist: number;
   jumpTime: number;
   peakSpeed: number | null;
@@ -161,6 +162,11 @@ export interface AnalyzerSummary {
   timingMean: number;
   timingSigma: number;
   ur: number;
+  timingN?: number;
+  timingP90Abs?: number | null;
+  urCiLow?: number | null;
+  urCiHigh?: number | null;
+  statsStatus?: string;
   aimMeanR: number;
   aimP90R: number;
   lateShare: number;
@@ -208,7 +214,7 @@ export const EMPTY_ADVICE: TabletAdvice = {
 };
 
 export const EMPTY_ANALYZER: AnalyzerSummary = {
-  metricVersion: 2,
+  metricVersion: 3,
   quality: {
     label: "",
     clockSource: "",
@@ -238,6 +244,11 @@ export const EMPTY_ANALYZER: AnalyzerSummary = {
   timingMean: 0,
   timingSigma: 0,
   ur: 0,
+  timingN: 0,
+  timingP90Abs: null,
+  urCiLow: null,
+  urCiHigh: null,
+  statsStatus: "no_data",
   aimMeanR: 0,
   aimP90R: 0,
   lateShare: 0,

@@ -1,0 +1,228 @@
+//! Versioned Analyzer statistics with explicit definitions, sample counts,
+//! confidence intervals and an `insufficient_data` status.
+//!
+//! Definitions (metric version 3):
+//! - `n`: number of notes with a finite timing error (hits only; misses have
+//!   no timing error and are excluded).
+//! - `mean`: arithmetic mean of signed errors (positive = late).
+//! - `sigma`: **population** standard deviation `sqrt(mean((x - mean)^2))`
+//!   (divide by n, not n-1).
+//! - `ur`: `10 * sigma`, same sample domain as osu! community UR tools.
+//! - `mean_ci95`: two-sided 95% CI for the mean using Student's t quantile
+//!   with n-1 degrees of freedom and the unbiased standard error
+//!   `sigma * sqrt(n / (n - 1)) / sqrt(n) = sigma / sqrt(n - 1)`.
+//! - `ur_ci95`: approximate two-sided 95% CI for the population sigma under
+//!   normality, using the chi-square quantile approximated by Wilson–Hilferty:
+//!   `sigma * sqrt(n / chi2_high)` .. `sigma * sqrt(n / chi2_low)`.
+//! - `p50/p90/p99` of `|error|`: linear-interpolated order statistics
+//!   (`h = (n - 1) * q`, fraction between neighbours).
+//! - early/late: exact sign of the error (`< 0` early, `> 0` late); zero is
+//!   neither.
+//! - status: `"no_data"` (n = 0), `"insufficient_data"` (1 <= n < 10),
+//!   `"ok"` (n >= 10). Values are still computed for small n where defined,
+//!   but consumers must not present `insufficient_data` distributions as
+//!   reliable estimates.
+//!
+//! These are descriptive statistics of the reconstructed sample, not a
+//! statement about the player's latent ability.
+
+/// Minimum number of timed hits before timing distributions are considered
+/// reportable.
+pub const MIN_SAMPLES_OK: usize = 10;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TimingStats {
+    pub n: usize,
+    pub mean_ms: f64,
+    pub sigma_ms: f64,
+    pub ur: f64,
+    pub mean_ci95: Option<(f64, f64)>,
+    pub ur_ci95: Option<(f64, f64)>,
+    pub p50_abs_ms: Option<f64>,
+    pub p90_abs_ms: Option<f64>,
+    pub p99_abs_ms: Option<f64>,
+    pub late: usize,
+    pub early: usize,
+    pub zero: usize,
+    pub status: &'static str,
+}
+
+/// Sorts finite values ascending and returns the linear-interpolated quantile.
+pub fn percentile(values: &[f32], q: f64) -> Option<f64> {
+    let mut v: Vec<f64> = values
+        .iter()
+        .filter(|x| x.is_finite())
+        .map(|&x| x as f64)
+        .collect();
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let q = q.clamp(0.0, 1.0);
+    if v.len() == 1 {
+        return Some(v[0]);
+    }
+    let h = (v.len() - 1) as f64 * q;
+    let lo = h.floor() as usize;
+    let hi = h.ceil() as usize;
+    if lo == hi {
+        Some(v[lo])
+    } else {
+        let frac = h - lo as f64;
+        Some(v[lo] + (v[hi] - v[lo]) * frac)
+    }
+}
+
+/// Two-sided 95% Student's t critical value for `df` degrees of freedom.
+fn t_crit_95(df: usize) -> f64 {
+    const TABLE: [f64; 30] = [
+        12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179,
+        2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086, 2.080, 2.074, 2.069, 2.064,
+        2.060, 2.056, 2.052, 2.048, 2.045, 2.042,
+    ];
+    if df == 0 {
+        return f64::INFINITY;
+    }
+    if df <= TABLE.len() {
+        TABLE[df - 1]
+    } else {
+        1.96
+    }
+}
+
+/// Chi-square quantile approximation (Wilson–Hilferty) for `df >= 1`.
+fn chi2_quantile_wh(df: f64, z: f64) -> f64 {
+    let k = 2.0 / (9.0 * df);
+    let base = 1.0 - k + z * k.sqrt();
+    df * base.max(0.0).powi(3)
+}
+
+/// Computes timing statistics from signed hit errors (ms), ignoring non-finite
+/// values. See module docs for exact definitions.
+pub fn timing_stats(timed: &[f32]) -> TimingStats {
+    let xs: Vec<f64> = timed
+        .iter()
+        .filter(|x| x.is_finite())
+        .map(|&x| x as f64)
+        .collect();
+    let n = xs.len();
+    if n == 0 {
+        return TimingStats {
+            status: "no_data",
+            ..Default::default()
+        };
+    }
+    let mean = xs.iter().sum::<f64>() / n as f64;
+    let var = xs.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / n as f64;
+    let sigma = var.max(0.0).sqrt();
+    let ur = sigma * 10.0;
+    let late = xs.iter().filter(|&&x| x > 0.0).count();
+    let early = xs.iter().filter(|&&x| x < 0.0).count();
+    let zero = n - late - early;
+
+    let mean_ci95 = if n >= 2 {
+        let t = t_crit_95(n - 1);
+        let se = sigma / ((n - 1) as f64).sqrt();
+        Some((mean - t * se, mean + t * se))
+    } else {
+        None
+    };
+    let ur_ci95 = if n >= 2 {
+        let df = (n - 1) as f64;
+        // 95% chi-square quantiles (alpha/2 = 0.025, 1-alpha/2 = 0.975).
+        let chi_hi = chi2_quantile_wh(df, 1.959_963_984_540_054);
+        let chi_lo = chi2_quantile_wh(df, -1.959_963_984_540_054);
+        let lo = sigma * (n as f64 / chi_hi.max(1e-12)).sqrt();
+        let hi = sigma * (n as f64 / chi_lo.max(1e-12)).sqrt();
+        Some((lo * 10.0, hi * 10.0))
+    } else {
+        None
+    };
+
+    let abs: Vec<f32> = xs.iter().map(|&x| x.abs() as f32).collect();
+    let p50 = percentile(&abs, 0.50);
+    let p90 = percentile(&abs, 0.90);
+    let p99 = percentile(&abs, 0.99);
+
+    TimingStats {
+        n,
+        mean_ms: mean,
+        sigma_ms: sigma,
+        ur,
+        mean_ci95,
+        ur_ci95,
+        p50_abs_ms: p50,
+        p90_abs_ms: p90,
+        p99_abs_ms: p99,
+        late,
+        early,
+        zero,
+        status: if n >= MIN_SAMPLES_OK {
+            "ok"
+        } else {
+            "insufficient_data"
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_and_small_samples_are_flagged() {
+        let empty = timing_stats(&[]);
+        assert_eq!(empty.status, "no_data");
+        assert_eq!(empty.n, 0);
+        assert!(empty.mean_ci95.is_none());
+        assert!(empty.ur_ci95.is_none());
+
+        let one = timing_stats(&[5.0]);
+        assert_eq!(one.status, "insufficient_data");
+        assert_eq!(one.n, 1);
+        assert_eq!(one.ur, 0.0);
+        assert!(one.mean_ci95.is_none());
+        assert_eq!(one.late, 1);
+    }
+
+    #[test]
+    fn known_sample_definitions() {
+        // mean = 5, population sigma = sqrt(125) = 11.18034, UR = 111.8034
+        let s = timing_stats(&[10.0, -10.0, 0.0, 20.0]);
+        assert_eq!(s.n, 4);
+        assert_eq!(s.status, "insufficient_data");
+        assert!((s.mean_ms - 5.0).abs() < 1e-9);
+        assert!((s.sigma_ms - 11.180339887).abs() < 1e-6);
+        assert!((s.ur - 111.80339887).abs() < 1e-5);
+        assert_eq!((s.late, s.early, s.zero), (2, 1, 1));
+        // |err| sorted: [0, 10, 10, 20]; linear p50 = 10, p90 = 17, p99 = 19.7
+        assert!((s.p50_abs_ms.unwrap() - 10.0).abs() < 1e-9);
+        assert!((s.p90_abs_ms.unwrap() - 17.0).abs() < 1e-9);
+        assert!((s.p99_abs_ms.unwrap() - 19.7).abs() < 1e-9);
+        let (lo, hi) = s.mean_ci95.unwrap();
+        assert!(lo < s.mean_ms && s.mean_ms < hi);
+        let (ulo, uhi) = s.ur_ci95.unwrap();
+        assert!(ulo < s.ur && s.ur < uhi);
+    }
+
+    #[test]
+    fn enough_samples_is_ok_and_ignores_non_finite() {
+        let v: Vec<f32> = (0..12).map(|i| (i as f32 - 5.5) * 2.0).collect();
+        let mut with_nan = v.clone();
+        with_nan.push(f32::NAN);
+        with_nan.push(f32::INFINITY);
+        let s = timing_stats(&with_nan);
+        assert_eq!(s.n, 12);
+        assert_eq!(s.status, "ok");
+        assert!(s.mean_ci95.is_some());
+        assert!(s.ur_ci95.is_some());
+    }
+
+    #[test]
+    fn percentile_interpolates_between_neighbours() {
+        assert_eq!(percentile(&[], 0.5), None);
+        assert_eq!(percentile(&[4.0], 0.9), Some(4.0));
+        assert!((percentile(&[1.0, 2.0, 3.0, 4.0], 0.5).unwrap() - 2.5).abs() < 1e-9);
+        assert!((percentile(&[1.0, 2.0, 3.0, 4.0], 0.9).unwrap() - 3.7).abs() < 1e-9);
+    }
+}

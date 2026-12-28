@@ -327,8 +327,9 @@ const ANALYZER_EN: typeof ANALYZER_RU = {
 
 function timingTone(ms: number | null | undefined): string {
   if (ms == null) return "is-miss";
-  if (Math.abs(ms) <= 8) return "is-great";
-  return ms > 0 ? "is-late" : "is-early";
+  if (ms > 0) return "is-late";
+  if (ms < 0) return "is-early";
+  return "is-great";
 }
 
 function noteTone(n: { verdict: string }): string {

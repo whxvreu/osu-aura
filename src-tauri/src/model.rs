@@ -166,6 +166,9 @@ pub struct AnalyzerNote {
     /// Cursor offset relative to the object centre (cursor - centre), osu! px.
     pub aim_dx: Option<f32>,
     pub aim_dy: Option<f32>,
+    /// Approximate position uncertainty (osu! px) from sampling cadence and
+    /// local cursor speed; derived, not an error bound.
+    pub aim_uncertainty_px: Option<f32>,
     pub jump_dist: f32,
     pub jump_time: f32,
     pub peak_speed: Option<f32>,
@@ -200,7 +203,7 @@ pub struct TabletAdvice {
 
 /// Version of Analyzer metric definitions/contracts. Bumped when formulas or
 /// semantics change in a way that makes old/new reports incomparable.
-pub const ANALYZER_METRIC_VERSION: u32 = 2;
+pub const ANALYZER_METRIC_VERSION: u32 = 3;
 
 /// Provenance and estimate/verification metadata for a report.
 #[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
@@ -248,6 +251,15 @@ pub struct Analyzer {
     pub timing_mean: f32,
     pub timing_sigma: f32,
     pub ur: f32,
+    /// Number of hits with a finite timing error used for timing statistics.
+    pub timing_n: u32,
+    /// Linear-interpolated 90th percentile of |timing error|, ms (None = no data).
+    pub timing_p90_abs: Option<f32>,
+    /// Two-sided 95% CI for UR (approximate, normality + n >= 2).
+    pub ur_ci_low: Option<f32>,
+    pub ur_ci_high: Option<f32>,
+    /// "ok" | "insufficient_data" | "no_data" (see analyzer::stats docs).
+    pub stats_status: String,
     pub aim_mean_r: f32,
     pub aim_p90_r: f32,
     pub late_share: f32,

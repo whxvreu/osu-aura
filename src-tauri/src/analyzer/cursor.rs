@@ -258,6 +258,7 @@ pub fn to_osu(sample: Sample, rect: &ClientRect) -> (f32, f32) {
 }
 
 /// Inverse of [`to_osu`]: playfield pixels -> screen-space pixels.
+#[allow(dead_code)]
 pub fn to_screen(osu_x: f32, osu_y: f32, rect: &ClientRect) -> (i32, i32) {
     let scale = (rect.height as f32 / 480.0).max(0.1);
     let sw = 512.0 * scale;
@@ -270,9 +271,65 @@ pub fn to_screen(osu_x: f32, osu_y: f32, rect: &ClientRect) -> (i32, i32) {
     )
 }
 
-/// Cursor position in osu! pixels at `target`, if a sample is close enough.
-pub fn osu_at(target: Instant, rect: &ClientRect, max_ms: u64) -> Option<(f32, f32)> {
-    nearest(target, max_ms).map(|s| to_osu(s, rect))
+/// Cursor position and an approximate 1-sigma-like spatial uncertainty (osu!
+/// px) derived from sampler cadence and local cursor speed. Uncertainty is
+/// `speed * (sample_gap / 2) + 0.5 px` (worst neighbour speed around the
+/// nearest sample), so fast flicks between sparse samples get a larger
+/// uncertainty instead of pretending the nearest sample is exact.
+pub fn osu_at_with_uncertainty(
+    target: Instant,
+    rect: &ClientRect,
+    max_ms: u64,
+) -> Option<((f32, f32), f32)> {
+    let window = Duration::from_millis(60);
+    let samples = between(
+        target.checked_sub(window).unwrap_or(target),
+        target + window,
+    );
+    if samples.is_empty() {
+        return nearest(target, max_ms).map(|s| (to_osu(s, rect), 0.5));
+    }
+    let mut idx = 0usize;
+    let mut best = u128::MAX;
+    for (i, s) in samples.iter().enumerate() {
+        let dt = if s.t >= target {
+            (s.t - target).as_micros()
+        } else {
+            (target - s.t).as_micros()
+        };
+        if dt < best {
+            best = dt;
+            idx = i;
+        }
+    }
+    if best > max_ms as u128 * 1000 {
+        return None;
+    }
+    let cur = samples[idx];
+    let pos = to_osu(cur, rect);
+    let mut speed = 0.0f32; // osu px per ms
+    let mut gap_ms = 0.0f32;
+    let mut consider = |other: &Sample, dt: f32| {
+        if dt > 0.05 && dt < 120.0 {
+            let p = to_osu(*other, rect);
+            let dist = ((p.0 - pos.0).powi(2) + (p.1 - pos.1).powi(2)).sqrt();
+            let v = dist / dt;
+            if v.is_finite() && v > speed && v < 30.0 {
+                speed = v;
+            }
+            gap_ms += dt;
+        }
+    };
+    if idx > 0 {
+        let prev = samples[idx - 1];
+        consider(&prev, cur.t.duration_since(prev.t).as_secs_f32() * 1000.0);
+    }
+    if idx + 1 < samples.len() {
+        let next = samples[idx + 1];
+        consider(&next, next.t.duration_since(cur.t).as_secs_f32() * 1000.0);
+    }
+    let unc = (speed * gap_ms * 0.5 + 0.5).clamp(0.5, 250.0);
+    Some((pos, unc))
 }
 
 #[cfg(test)]
@@ -296,8 +353,12 @@ pub fn clear_test() {
 mod tests {
     use super::*;
 
+    // Both tests mutate the process-global cursor ring; serialize them.
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn nearest_and_between_respect_windows() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         clear_test();
         let base = Instant::now();
         push_test_sample(base + Duration::from_millis(10), 100, 100);
@@ -311,6 +372,37 @@ mod tests {
         assert_eq!(range.len(), 2);
         assert_eq!(range[0].x, 110);
         assert_eq!(range[1].x, 120);
+        clear_test();
+    }
+
+    #[test]
+    fn uncertainty_grows_with_local_speed() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear_test();
+        let base = Instant::now();
+        let rect = ClientRect {
+            left: 0,
+            top: 0,
+            width: 640,
+            height: 480,
+        };
+        // 4 ms cadence, 40 screen px per 4 ms -> high local speed.
+        push_test_sample(base, 100, 100);
+        push_test_sample(base + Duration::from_millis(4), 140, 100);
+        push_test_sample(base + Duration::from_millis(8), 180, 100);
+        let ((_, _), unc_fast) =
+            osu_at_with_uncertainty(base + Duration::from_millis(4), &rect, 30).unwrap();
+        // ~10 osu px/ms * 8 ms gap / 2 = ~40 px + 0.5
+        assert!(unc_fast > 20.0, "unc_fast={unc_fast}");
+        clear_test();
+
+        // Stationary cursor: uncertainty collapses to the 0.5 px floor.
+        push_test_sample(base, 100, 100);
+        push_test_sample(base + Duration::from_millis(4), 100, 100);
+        push_test_sample(base + Duration::from_millis(8), 100, 100);
+        let (_, unc_still) =
+            osu_at_with_uncertainty(base + Duration::from_millis(4), &rect, 30).unwrap();
+        assert!(unc_still < 1.0, "unc_still={unc_still}");
         clear_test();
     }
 }

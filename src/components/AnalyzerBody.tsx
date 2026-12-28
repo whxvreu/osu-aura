@@ -13,6 +13,7 @@ import { dict, useLang } from "../i18n";
 import type {
   AnalyzerHistoryEntry,
   AnalyzerReport,
+  AnalyzerSummary,
   DetectResult,
 } from "../types";
 import { AnalyzerViz } from "./AnalyzerViz";
@@ -37,6 +38,10 @@ const RU = {
   timingMean: "Среднее ошибки",
   sigma: "Сигма тайминга",
   ur: "UR",
+  timedSamples: (n: number) => `тайминг: ${n} нот`,
+  insufficient: "мало данных",
+  p90Abs: "p90 |ошибки|",
+  ci95: "95% ДИ",
   aimMean: "Аим в среднем",
   aimP90: "Аим p90",
   late: "поздних",
@@ -71,6 +76,7 @@ const RU = {
   colJump: "Переход",
   colTiming: "Тайминг",
   colAim: "Аим",
+  aimUncertainty: "неопределённость позиции",
   colVerdict: "Итог",
   colReason: "Причина",
   noNotes: "Нот пока нет.",
@@ -104,6 +110,10 @@ const EN: typeof RU = {
   timingMean: "Mean error",
   sigma: "Timing sigma",
   ur: "UR",
+  timedSamples: (n: number) => `timing: ${n} notes`,
+  insufficient: "insufficient data",
+  p90Abs: "p90 |error|",
+  ci95: "95% CI",
   aimMean: "Mean aim",
   aimP90: "Aim p90",
   late: "late",
@@ -138,6 +148,7 @@ const EN: typeof RU = {
   colJump: "Jump",
   colTiming: "Timing",
   colAim: "Aim",
+  aimUncertainty: "position uncertainty",
   colVerdict: "Verdict",
   colReason: "Reason",
   noNotes: "No notes yet.",
@@ -163,6 +174,11 @@ function fmtClock(ms: number): string {
 
 function pct(v: number): string {
   return `${Math.round(v * 100)}%`;
+}
+
+function urText(s: AnalyzerSummary): string {
+  if (s.statsStatus === "no_data" || s.statsStatus === "insufficient_data") return "—";
+  return `${Math.round(s.ur)} UR`;
 }
 
 function fmtDay(secs: number, lang: string): string {
@@ -372,9 +388,9 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
         case "miss":
           return n.verdict === "miss";
         case "late":
-          return (n.timingMs ?? 0) > 8;
+          return n.timingMs != null && n.timingMs > 0;
         case "early":
-          return (n.timingMs ?? 0) < -8;
+          return n.timingMs != null && n.timingMs < 0;
         case "edge":
           return n.reason === "edge" || (n.aimR ?? 0) > 0.85;
         default:
@@ -452,48 +468,74 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
                   )}
                 </div>
               )}
-              <div className="an-stats">
-                <div className="an-stat">
-                  <span>{T.notes}</span>
-                  <b>{summary.notes}</b>
-                </div>
-                <div className="an-stat">
-                  <span>{T.hits}</span>
-                  <b>{summary.hits}</b>
-                </div>
-                <div className="an-stat">
-                  <span>{T.misses}</span>
-                  <b className={summary.misses > 0 ? "is-bad" : ""}>{summary.misses}</b>
-                </div>
-                <div className="an-stat">
-                  <span>{T.sigma}</span>
-                  <b>{summary.timingSigma.toFixed(1)} ms</b>
-                </div>
-                <div className="an-stat">
-                  <span>{T.timingMean}</span>
-                  <b>{signed(summary.timingMean, 1)} ms</b>
-                </div>
-                <div className="an-stat">
-                  <span>{T.ur}</span>
-                  <b>{summary.ur.toFixed(0)}</b>
-                </div>
-                <div className="an-stat">
-                  <span>{T.aimMean}</span>
-                  <b>{summary.aimMeanR.toFixed(2)}R</b>
-                </div>
-                <div className="an-stat">
-                  <span>{T.aimP90}</span>
-                  <b>{summary.aimP90R.toFixed(2)}R</b>
-                </div>
-              </div>
-              <div className="an-mini">
-                <span>
-                  {T.late}: <b>{pct(summary.lateShare)}</b>
-                </span>
-                <span>
-                  {T.edge}: <b>{pct(summary.edgeShare)}</b>
-                </span>
-              </div>
+              {(() => {
+                const unavailable =
+                  summary.statsStatus === "no_data" ||
+                  summary.statsStatus === "insufficient_data";
+                const dash = "—";
+                const urTitle =
+                  summary.urCiLow != null && summary.urCiHigh != null
+                    ? `${T.ur} ${T.ci95}: ${summary.urCiLow.toFixed(0)}…${summary.urCiHigh.toFixed(0)} · ${T.timedSamples(summary.timingN ?? 0)}`
+                    : `${T.timedSamples(summary.timingN ?? 0)}${unavailable ? ` · ${T.insufficient}` : ""}`;
+                return (
+                  <>
+                    <div className="an-stats">
+                      <div className="an-stat">
+                        <span>{T.notes}</span>
+                        <b>{summary.notes}</b>
+                      </div>
+                      <div className="an-stat">
+                        <span>{T.hits}</span>
+                        <b>{summary.hits}</b>
+                      </div>
+                      <div className="an-stat">
+                        <span>{T.misses}</span>
+                        <b className={summary.misses > 0 ? "is-bad" : ""}>{summary.misses}</b>
+                      </div>
+                      <div className="an-stat">
+                        <span>{T.sigma}</span>
+                        <b>
+                          {unavailable ? dash : `${summary.timingSigma.toFixed(1)} ms`}
+                        </b>
+                      </div>
+                      <div className="an-stat">
+                        <span>{T.timingMean}</span>
+                        <b>
+                          {unavailable ? dash : `${signed(summary.timingMean, 1)} ms`}
+                        </b>
+                      </div>
+                      <div className="an-stat" title={urTitle}>
+                        <span>{T.ur}</span>
+                        <b>{unavailable ? dash : summary.ur.toFixed(0)}</b>
+                      </div>
+                      <div className="an-stat">
+                        <span>{T.aimMean}</span>
+                        <b>{summary.hits > 0 ? `${summary.aimMeanR.toFixed(2)}R` : dash}</b>
+                      </div>
+                      <div className="an-stat">
+                        <span>{T.aimP90}</span>
+                        <b>{summary.hits > 0 ? `${summary.aimP90R.toFixed(2)}R` : dash}</b>
+                      </div>
+                    </div>
+                    <div className="an-mini">
+                      <span>
+                        {T.late}:{" "}
+                        <b>{unavailable ? dash : pct(summary.lateShare)}</b>
+                      </span>
+                      <span>
+                        {T.edge}:{" "}
+                        <b>{summary.hits > 0 ? pct(summary.edgeShare) : dash}</b>
+                      </span>
+                      {summary.timingP90Abs != null && !unavailable && (
+                        <span title={T.p90Abs}>
+                          {T.p90Abs}: <b>{summary.timingP90Abs.toFixed(1)} ms</b>
+                        </span>
+                      )}
+                      {unavailable && <span>{T.insufficient}</span>}
+                    </div>
+                  </>
+                );
+              })()}
               {showBackToCurrent && (
                 <button
                   type="button"
@@ -640,7 +682,7 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
             <i className={`an-schip__dot ${liveReport?.summary.active ? "is-live" : ""}`} />
             <span className="an-schip__name">{T.currentSession}</span>
             {liveReport && liveReport.summary.notes > 0 && (
-              <em>{Math.round(liveReport.summary.ur)} UR</em>
+              <em>{urText(liveReport.summary)}</em>
             )}
           </button>
           {history.map((h) => (
@@ -654,7 +696,7 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
               title={`${h.summary.mapName || "map"} · ${fmtDay(h.savedAt, lang)}`}
             >
               <span className="an-schip__name">{h.summary.mapName || "map"}</span>
-              <em>{Math.round(h.summary.ur)} UR</em>
+              <em>{urText(h.summary)}</em>
             </button>
           ))}
         </div>
@@ -746,11 +788,11 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
                     const timingTone =
                       n.timingMs == null
                         ? "is-dim"
-                        : Math.abs(n.timingMs) <= 8
-                          ? "is-great"
-                          : n.timingMs > 0
-                            ? "is-late"
-                            : "is-early";
+                        : n.timingMs > 0
+                          ? "is-late"
+                          : n.timingMs < 0
+                            ? "is-early"
+                            : "is-great";
                     const aimTone =
                       n.aimR == null ? "is-dim" : n.aimR > 0.85 ? "is-bad" : n.aimR > 0.55 ? "is-warn" : "";
                     return (
@@ -770,7 +812,16 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
                         <td className={timingTone}>
                           {n.timingMs != null ? `${signed(n.timingMs, 1)} ms` : "—"}
                         </td>
-                        <td className={aimTone}>{n.aimR != null ? `${n.aimR.toFixed(2)}R` : "—"}</td>
+                        <td
+                          className={aimTone}
+                          title={
+                            n.aimUncertaintyPx != null
+                              ? `±${n.aimUncertaintyPx.toFixed(1)} px (${T.aimUncertainty})`
+                              : undefined
+                          }
+                        >
+                          {n.aimR != null ? `${n.aimR.toFixed(2)}R` : "—"}
+                        </td>
                         <td>
                           <span className={`an-badge ${tone}`}>
                             {n.verdict === "miss" ? "MISS" : n.verdict}

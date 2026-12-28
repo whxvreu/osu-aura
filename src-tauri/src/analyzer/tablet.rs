@@ -44,8 +44,8 @@ pub fn advise_refs(notes: &[&AnalyzerNote], area: Option<&TabletAreaPrefs>) -> T
         .iter()
         .filter_map(|n| n.timing_ms)
         .collect();
-    let late = timed.iter().filter(|&&t| t > 8.0).count();
-    let early = timed.iter().filter(|&&t| t < -8.0).count();
+    let late = timed.iter().filter(|&&t| t > 0.0).count();
+    let early = timed.iter().filter(|&&t| t < 0.0).count();
     let late_share = if timed.is_empty() {
         0.0
     } else {

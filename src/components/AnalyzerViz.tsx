@@ -386,38 +386,48 @@ export function AnalyzerViz({
             <span className="an-viz__title">{T.aimLegend}</span>
           </div>
           <div className="an-viz__facts">
-            <div className="an-fact">
-              <span>{T.aimMean}</span>
-              <b>{summary.aimMeanR.toFixed(2)}R</b>
-            </div>
-            <div className="an-fact">
-              <span>{T.aimP90}</span>
-              <b>{summary.aimP90R.toFixed(2)}R</b>
-            </div>
-            <div className="an-fact">
-              <span>{T.edgeShare}</span>
-              <b>{pct(summary.edgeShare)}</b>
-            </div>
-            <div className="an-fact">
-              <span>{T.lateShare}</span>
-              <b>{pct(summary.lateShare)}</b>
-            </div>
-            <div className="an-fact">
-              <span>{T.earlyShare}</span>
-              <b>{pct(summary.earlyShare)}</b>
-            </div>
-            <div className="an-fact">
-              <span>{T.missShare}</span>
-              <b>{pct(summary.notes > 0 ? summary.misses / summary.notes : 0)}</b>
-            </div>
-            <div className="an-fact">
-              <span>{T.sigma}</span>
-              <b>{summary.timingSigma.toFixed(1)} {T.ms}</b>
-            </div>
-            <div className="an-fact">
-              <span>{T.ur}</span>
-              <b>{summary.ur.toFixed(0)}</b>
-            </div>
+            {(() => {
+              const noTiming =
+                summary.statsStatus === "no_data" ||
+                summary.statsStatus === "insufficient_data";
+              const noHits = summary.hits === 0;
+              return (
+                <>
+                  <div className="an-fact">
+                    <span>{T.aimMean}</span>
+                    <b>{noHits ? "—" : `${summary.aimMeanR.toFixed(2)}R`}</b>
+                  </div>
+                  <div className="an-fact">
+                    <span>{T.aimP90}</span>
+                    <b>{noHits ? "—" : `${summary.aimP90R.toFixed(2)}R`}</b>
+                  </div>
+                  <div className="an-fact">
+                    <span>{T.edgeShare}</span>
+                    <b>{noHits ? "—" : pct(summary.edgeShare)}</b>
+                  </div>
+                  <div className="an-fact">
+                    <span>{T.lateShare}</span>
+                    <b>{noTiming ? "—" : pct(summary.lateShare)}</b>
+                  </div>
+                  <div className="an-fact">
+                    <span>{T.earlyShare}</span>
+                    <b>{noTiming ? "—" : pct(summary.earlyShare)}</b>
+                  </div>
+                  <div className="an-fact">
+                    <span>{T.missShare}</span>
+                    <b>{pct(summary.notes > 0 ? summary.misses / summary.notes : 0)}</b>
+                  </div>
+                  <div className="an-fact">
+                    <span>{T.sigma}</span>
+                    <b>{noTiming ? "—" : `${summary.timingSigma.toFixed(1)} ${T.ms}`}</b>
+                  </div>
+                  <div className="an-fact">
+                    <span>{T.ur}</span>
+                    <b>{noTiming ? "—" : summary.ur.toFixed(0)}</b>
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
       </div>

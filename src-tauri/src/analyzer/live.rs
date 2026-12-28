@@ -103,15 +103,6 @@ impl Default for AnalyzerSession {
     }
 }
 
-fn pct(mut v: Vec<f32>, q: f32) -> f32 {
-    if v.is_empty() {
-        return 0.0;
-    }
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let i = ((v.len() - 1) as f32 * q.clamp(0.0, 1.0)).round() as usize;
-    v[i.min(v.len() - 1)]
-}
-
 fn round2(v: f32) -> f32 {
     (v * 100.0).round() / 100.0
 }
@@ -163,38 +154,29 @@ pub fn summarize(
 ) -> Analyzer {
     let hits: Vec<&AnalyzerNote> = notes.iter().filter(|n| n.verdict != "miss").collect();
     let timed: Vec<f32> = hits.iter().filter_map(|n| n.timing_ms).collect();
-    let timing_mean = if timed.is_empty() {
-        0.0
-    } else {
-        timed.iter().sum::<f32>() / timed.len() as f32
-    };
-    let timing_sigma = if timed.is_empty() {
-        0.0
-    } else {
-        let var = timed
-            .iter()
-            .map(|&t| (t - timing_mean) * (t - timing_mean))
-            .sum::<f32>()
-            / timed.len() as f32;
-        var.sqrt()
-    };
-    let ur = timing_sigma * 10.0;
+    let ts = super::stats::timing_stats(&timed);
+    let timing_mean = ts.mean_ms as f32;
+    let timing_sigma = ts.sigma_ms as f32;
+    let ur = ts.ur as f32;
     let aims: Vec<f32> = hits.iter().filter_map(|n| n.aim_r).collect();
     let aim_mean = if aims.is_empty() {
         0.0
     } else {
         aims.iter().sum::<f32>() / aims.len() as f32
     };
-    let aim_p90 = pct(aims.clone(), 0.90);
-    let late_share = if timed.is_empty() {
+    let aim_p90 = super::stats::percentile(&aims, 0.90).unwrap_or(0.0) as f32;
+    // Early/late are factual signs of the timing error (late = positive,
+    // early = negative); an exact zero is neither. Any dead-zone threshold is a
+    // separate configurable interpretation, not part of this metric.
+    let late_share = if ts.n == 0 {
         0.0
     } else {
-        timed.iter().filter(|&&t| t > 8.0).count() as f32 / timed.len() as f32
+        ts.late as f32 / ts.n as f32
     };
-    let early_share = if timed.is_empty() {
+    let early_share = if ts.n == 0 {
         0.0
     } else {
-        timed.iter().filter(|&&t| t < -8.0).count() as f32 / timed.len() as f32
+        ts.early as f32 / ts.n as f32
     };
     let edge_share = if aims.is_empty() {
         0.0
@@ -223,6 +205,11 @@ pub fn summarize(
         timing_mean: round2(timing_mean),
         timing_sigma: round2(timing_sigma),
         ur: round2(ur),
+        timing_n: ts.n as u32,
+        timing_p90_abs: ts.p90_abs_ms.map(|v| round2(v as f32)),
+        ur_ci_low: ts.ur_ci95.map(|(lo, _)| round2(lo as f32)),
+        ur_ci_high: ts.ur_ci95.map(|(_, hi)| round2(hi as f32)),
+        stats_status: ts.status.to_string(),
         aim_mean_r: round3(aim_mean),
         aim_p90_r: round3(aim_p90),
         late_share: round3(late_share),
@@ -347,17 +334,20 @@ impl AnalyzerSession {
         speed: f64,
     ) {
         let when = instant_before(f.now, clock_of(f), obj.time_ms, speed);
-        let cursor_pos = rect.and_then(|r| cursor::osu_at(when, r, 60));
+        let sampled = rect.and_then(|r| cursor::osu_at_with_uncertainty(when, r, 60));
+        let cursor_pos = sampled.map(|(p, _)| p);
+        let aim_uncertainty_px = sampled.map(|(_, u)| round2(u));
         let aim_px = cursor_pos
             .map(|(cx, cy)| ((cx - obj.x) * (cx - obj.x) + (cy - obj.y) * (cy - obj.y)).sqrt());
         let aim_r = aim_px.map(|d| d / obj.radius.max(1.0));
         let (aim_dx, aim_dy) = cursor_pos
             .map(|(cx, cy)| (round2(cx - obj.x), round2(cy - obj.y)))
             .map_or((None, None), |(x, y)| (Some(x), Some(y)));
-        // Only report an evidence-backed coarse class; the cause of a miss
-        // cannot be proven from the cursor position alone.
-        let reason = match aim_px {
-            Some(d) if d > obj.radius * 1.10 => "not_reached",
+        // Evidence class only: if the cursor distance still exceeds the object
+        // radius after subtracting position uncertainty, the cursor was not on
+        // the object around its time. This is not a proven cause of the miss.
+        let reason = match (aim_px, aim_uncertainty_px) {
+            (Some(d), Some(u)) if d - u > obj.radius => "not_reached",
             _ => "unknown",
         };
         let (jump_dist, jump_time) = match self.last_obj {
@@ -378,6 +368,7 @@ impl AnalyzerSession {
             aim_r: aim_r.map(round3),
             aim_dx,
             aim_dy,
+            aim_uncertainty_px,
             jump_dist,
             jump_time,
             peak_speed: None,
@@ -400,7 +391,9 @@ impl AnalyzerSession {
     ) {
         let press_time = obj.time_ms + err as f64;
         let press_instant = instant_before(f.now, clock_of(f), press_time, speed);
-        let cursor_pos = rect.and_then(|r| cursor::osu_at(press_instant, r, 45));
+        let sampled = rect.and_then(|r| cursor::osu_at_with_uncertainty(press_instant, r, 45));
+        let cursor_pos = sampled.map(|(p, _)| p);
+        let aim_uncertainty_px = sampled.map(|(_, u)| round2(u));
         let aim_px = cursor_pos
             .map(|(cx, cy)| ((cx - obj.x) * (cx - obj.x) + (cy - obj.y) * (cy - obj.y)).sqrt());
         let aim_r = aim_px.map(|d| d / obj.radius.max(1.0));
@@ -425,9 +418,9 @@ impl AnalyzerSession {
             "unknown"
         } else if aim_r.map(|r| r > 0.85).unwrap_or(false) {
             "edge"
-        } else if err > 8.0 {
+        } else if err > 0.0 {
             "late"
-        } else if err < -8.0 {
+        } else if err < 0.0 {
             "early"
         } else {
             ""
@@ -447,6 +440,7 @@ impl AnalyzerSession {
             aim_r: aim_r.map(round3),
             aim_dx,
             aim_dy,
+            aim_uncertainty_px,
             jump_dist,
             jump_time,
             peak_speed,
@@ -812,6 +806,7 @@ fn demo_notes(tick: u64) -> Vec<AnalyzerNote> {
             } else {
                 Some(round2(aim_r * 26.0 * (f * 0.73).sin()))
             },
+            aim_uncertainty_px: None,
             jump_dist: round2(40.0 + (f * 37.0) % 180.0),
             jump_time: round2(140.0 + (f * 53.0) % 240.0),
             peak_speed: if miss {
@@ -821,12 +816,12 @@ fn demo_notes(tick: u64) -> Vec<AnalyzerNote> {
             },
             verdict: verdict.into(),
             reason: if miss {
-                if i % 2 == 0 { "not_reached" } else { "timing" }.into()
+                if i % 2 == 0 { "not_reached" } else { "unknown" }.into()
             } else if aim_r > 0.85 {
                 "edge".into()
-            } else if timing > 8.0 {
+            } else if timing > 0.0 {
                 "late".into()
-            } else if timing < -8.0 {
+            } else if timing < 0.0 {
                 "early".into()
             } else {
                 "".into()
@@ -1342,6 +1337,34 @@ mod tests {
         assert_eq!(sess.notes.len(), 1);
         assert!((sess.notes[0].time_ms - 1000.0).abs() < 0.1);
         assert_eq!(sess.notes[0].verdict, "300");
+    }
+
+    #[test]
+    fn summary_early_late_signs_and_ur_definition() {
+        let mk = |v: &str, t: Option<f32>| {
+            let mut n = AnalyzerNote::default();
+            n.verdict = v.into();
+            n.timing_ms = t;
+            n
+        };
+        let notes = vec![
+            mk("300", Some(10.0)),
+            mk("300", Some(-10.0)),
+            mk("300", Some(0.0)),
+            mk("100", Some(20.0)),
+            mk("miss", None),
+        ];
+        let s = summarize(&notes, true, "t", None);
+        assert_eq!(s.notes, 5);
+        assert_eq!(s.hits, 4);
+        assert_eq!(s.misses, 1);
+        assert_eq!(s.metric_version, crate::model::ANALYZER_METRIC_VERSION);
+        assert!((s.timing_mean - 5.0).abs() < 0.01);
+        // Population sigma of [10, -10, 0, 20] = sqrt(500/4) = 11.1803; UR = 10*sigma.
+        assert!((s.timing_sigma - 11.18).abs() < 0.02);
+        assert!((s.ur - 111.8).abs() < 0.2);
+        assert!((s.late_share - 0.5).abs() < 0.001); // 10, 20
+        assert!((s.early_share - 0.25).abs() < 0.001); // -10
     }
 
     #[test]
