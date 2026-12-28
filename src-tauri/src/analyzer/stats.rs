@@ -165,6 +165,75 @@ pub fn timing_stats(timed: &[f32]) -> TimingStats {
     }
 }
 
+/// Recomputes the derived core metrics of a stored report from its full note
+/// list using the current metric definitions. Used when migrating old history
+/// archives; metadata (`quality` label/clock source, `advice`, `source`, map
+/// fields, windows, etc.) is preserved. Tables with truncated notes are not
+/// passed here by callers, because their counts cannot be reproduced.
+///
+/// Note: tablet-advice-derived fields (`speed_pressure`, `precision_pressure`,
+/// `advice`) are intentionally left untouched (experimental legacy inputs).
+pub fn recompute_core(summary: &mut crate::model::Analyzer, notes: &[crate::model::AnalyzerNote]) {
+    use crate::model::AnalyzerNote;
+    let r2 = |v: f32| (v * 100.0).round() / 100.0;
+    let r3 = |v: f32| (v * 1000.0).round() / 1000.0;
+
+    let hits: Vec<&AnalyzerNote> = notes.iter().filter(|n| n.verdict != "miss").collect();
+    let timed: Vec<f32> = hits.iter().filter_map(|n| n.timing_ms).collect();
+    let ts = timing_stats(&timed);
+    let aims: Vec<f32> = hits.iter().filter_map(|n| n.aim_r).collect();
+    let aim_mean = if aims.is_empty() {
+        0.0
+    } else {
+        aims.iter().sum::<f32>() / aims.len() as f32
+    };
+    let aim_p90 = percentile(&aims, 0.90).unwrap_or(0.0) as f32;
+    let edge_share = if aims.is_empty() {
+        0.0
+    } else {
+        aims.iter().filter(|&&r| r > 0.85).count() as f32 / aims.len() as f32
+    };
+
+    summary.metric_version = crate::model::ANALYZER_METRIC_VERSION;
+    summary.notes = notes.len() as u32;
+    summary.hits = hits.len() as u32;
+    summary.misses = summary.notes - summary.hits;
+    summary.timing_mean = r2(ts.mean_ms as f32);
+    summary.timing_sigma = r2(ts.sigma_ms as f32);
+    summary.ur = r2(ts.ur as f32);
+    summary.timing_n = ts.n as u32;
+    summary.timing_p90_abs = ts.p90_abs_ms.map(|v| r2(v as f32));
+    summary.ur_ci_low = ts.ur_ci95.map(|(lo, _)| r2(lo as f32));
+    summary.ur_ci_high = ts.ur_ci95.map(|(_, hi)| r2(hi as f32));
+    summary.stats_status = ts.status.to_string();
+    summary.late_share = if ts.n == 0 {
+        0.0
+    } else {
+        r3(ts.late as f32 / ts.n as f32)
+    };
+    summary.early_share = if ts.n == 0 {
+        0.0
+    } else {
+        r3(ts.early as f32 / ts.n as f32)
+    };
+    summary.aim_mean_r = r3(aim_mean);
+    summary.aim_p90_r = r3(aim_p90);
+    summary.edge_share = r3(edge_share);
+
+    summary.quality.estimated_notes = summary.notes;
+    summary.quality.estimated_hits = summary.hits;
+    summary.quality.estimated_misses = summary.misses;
+    if let (Some(on), Some(oh), Some(om)) = (
+        summary.quality.official_notes,
+        summary.quality.official_hits,
+        summary.quality.official_misses,
+    ) {
+        summary.quality.counts_match = Some(
+            on == summary.notes && oh == summary.hits && om == summary.misses,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,6 +285,40 @@ mod tests {
         assert_eq!(s.status, "ok");
         assert!(s.mean_ci95.is_some());
         assert!(s.ur_ci95.is_some());
+    }
+
+    #[test]
+    fn recompute_core_updates_derived_fields_only() {
+        use crate::model::{Analyzer, AnalyzerNote};
+        let mk = |v: &str, t: Option<f32>, r: Option<f32>| AnalyzerNote {
+            verdict: v.into(),
+            timing_ms: t,
+            aim_r: r,
+            ..Default::default()
+        };
+        let notes = vec![
+            mk("300", Some(10.0), Some(0.2)),
+            mk("300", Some(-10.0), Some(0.9)),
+            mk("miss", None, Some(1.5)),
+        ];
+        let mut a = Analyzer::default();
+        a.source = "live".into();
+        a.map_name = "Map".into();
+        a.quality.label = "estimated".into();
+        a.quality.official_notes = Some(3);
+        a.quality.official_hits = Some(1);
+        a.quality.official_misses = Some(2);
+        recompute_core(&mut a, &notes);
+        assert_eq!(a.metric_version, crate::model::ANALYZER_METRIC_VERSION);
+        assert_eq!((a.notes, a.hits, a.misses), (3, 2, 1));
+        assert_eq!(a.timing_n, 2);
+        assert!((a.ur - 100.0).abs() < 0.1); // population sigma 10 -> UR 100
+        assert_eq!(a.source, "live");
+        assert_eq!(a.map_name, "Map");
+        assert_eq!(a.quality.label, "estimated");
+        assert_eq!(a.quality.estimated_hits, 2);
+        assert_eq!(a.quality.counts_match, Some(false));
+        assert!(a.late_share > 0.49 && a.late_share < 0.51);
     }
 
     #[test]

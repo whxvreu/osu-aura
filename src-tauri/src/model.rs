@@ -277,6 +277,13 @@ pub struct Analyzer {
 pub struct AnalyzerReport {
     pub summary: Analyzer,
     pub notes: Vec<AnalyzerNote>,
+    /// Total note count in the original session when fewer notes are stored
+    /// (history truncation); None when the notes list is complete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes_total: Option<u32>,
+    /// Number of notes actually present in `notes` for truncated archives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes_archived: Option<u32>,
 }
 
 #[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]

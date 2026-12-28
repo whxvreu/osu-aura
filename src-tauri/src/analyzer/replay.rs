@@ -941,6 +941,8 @@ pub fn analyze_file(
     Ok(AnalyzerReport {
         summary: a,
         notes,
+        notes_total: None,
+        notes_archived: None,
     })
 }
 

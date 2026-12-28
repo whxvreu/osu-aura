@@ -7,13 +7,8 @@ use std::path::{Path, PathBuf};
 pub const NOTES_NEEDED: u32 = 40;
 const PRESSURE_THRESHOLD: f32 = 0.30;
 
-fn percentile(mut v: Vec<f32>, q: f32) -> f32 {
-    if v.is_empty() {
-        return 0.0;
-    }
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let idx = ((v.len() - 1) as f32 * q.clamp(0.0, 1.0)).round() as usize;
-    v[idx.min(v.len() - 1)]
+fn percentile(v: Vec<f32>, q: f32) -> f32 {
+    super::stats::percentile(&v, q.clamp(0.0, 1.0) as f64).unwrap_or(0.0) as f32
 }
 
 fn clamp01(v: f32) -> f32 {

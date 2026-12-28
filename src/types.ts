@@ -182,6 +182,8 @@ export interface AnalyzerSummary {
 export interface AnalyzerReport {
   summary: AnalyzerSummary;
   notes: AnalyzerNote[];
+  notesTotal?: number | null;
+  notesArchived?: number | null;
 }
 
 export interface DetectProbe {

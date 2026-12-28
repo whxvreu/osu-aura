@@ -1,5 +1,5 @@
 use super::beatmap::{self, HitObject, ParsedMap};
-use super::history::{HistoryEntry, MIN_NOTES_TO_ARCHIVE};
+use super::history::{HistoryEntry, SessionRaw, MIN_NOTES_TO_ARCHIVE};
 use super::{cursor, tablet};
 use crate::hub::AppState;
 use crate::model::{
@@ -75,6 +75,8 @@ pub struct AnalyzerSession {
     official: [u32; 4],
     /// Which memory clock is currently used ("memory_audio_time"/"memory_play_time").
     clock_source: String,
+    /// Raw capture metadata archived with the session (map/mods/clock/errors/env).
+    raw: SessionRaw,
 }
 
 impl Default for AnalyzerSession {
@@ -99,6 +101,7 @@ impl Default for AnalyzerSession {
             seen_errors_len: 0,
             official: [0; 4],
             clock_source: String::new(),
+            raw: SessionRaw::current_env(),
         }
     }
 }
@@ -307,9 +310,33 @@ impl AnalyzerSession {
         };
         self.active = true;
         self.next_index = 0;
+        self.raw = SessionRaw::current_env();
+        self.raw.map_md5 = self.map_md5.clone();
+        self.raw.map_folder = f.folder.to_string();
+        self.raw.osu_file = f.osu_file.to_string();
+        self.raw.map_title = f.map_title.to_string();
+        self.raw.mods = f.mods;
+        self.raw.clock_source = self.clock_source.clone();
+        self.raw.notes_source = "live_memory".into();
+        self.raw.retries = f.retries;
+        self.raw.first_clock_ms = self.last_clock;
+        self.raw.last_clock_ms = self.last_clock;
+        self.raw.hit_errors = f.hit_errors.to_vec();
         if let Some(m) = &self.map {
             let cutoff = self.last_clock as f64 - m.win50 as f64 - 80.0;
             self.next_index = m.objects.partition_point(|o| o.time_ms < cutoff);
+            self.raw.od_effective = m.od;
+            self.raw.cs_effective = m.cs;
+            self.raw.speed = m.speed;
+            self.raw.win300 = m.win300;
+            self.raw.win100 = m.win100;
+            self.raw.win50 = m.win50;
+            self.raw.format_version = m.format_version;
+            self.raw.score_v2 = m.score_v2;
+            self.raw.object_count_total = m.object_count_total.min(u32::MAX as usize) as u32;
+            self.raw.circle_count = m.circle_count.min(u32::MAX as usize) as u32;
+            self.raw.slider_count = m.slider_count.min(u32::MAX as usize) as u32;
+            self.raw.spinner_count = m.spinner_count.min(u32::MAX as usize) as u32;
         }
     }
 
@@ -320,6 +347,9 @@ impl AnalyzerSession {
         self.archived = false;
         self.prev_errors_len = self.seen_errors_len;
         self.next_index = 0;
+        self.raw.first_clock_ms = self.last_clock;
+        self.raw.last_clock_ms = self.last_clock;
+        self.raw.hit_errors.clear();
         if let Some(m) = &self.map {
             let cutoff = self.last_clock as f64;
             self.next_index = m.objects.partition_point(|o| o.time_ms < cutoff);
@@ -483,6 +513,20 @@ impl AnalyzerSession {
         }
 
         let clock_now = clock_of(f);
+        self.raw.map_md5 = self.map_md5.clone();
+        self.raw.map_folder = f.folder.to_string();
+        self.raw.osu_file = f.osu_file.to_string();
+        self.raw.map_title = f.map_title.to_string();
+        self.raw.mods = f.mods;
+        self.raw.clock_source = self.clock_source.clone();
+        self.raw.notes_source = "live_memory".into();
+        self.raw.retries = f.retries;
+        self.raw.last_clock_ms = clock_now;
+        if errors_len != self.raw.hit_errors.len()
+            || self.raw.hit_errors.last() != f.hit_errors.last()
+        {
+            self.raw.hit_errors = f.hit_errors.to_vec();
+        }
         let Some(map) = self.map.take() else {
             self.last_play_time = f.play_time;
             self.last_clock = clock_now;
@@ -568,6 +612,8 @@ impl AnalyzerSession {
         AnalyzerReport {
             summary: self.summary(area),
             notes: self.notes.clone(),
+            notes_total: None,
+            notes_archived: None,
         }
     }
 }
@@ -597,10 +643,12 @@ fn archive_session(state: &AppState, sess: &mut AnalyzerSession) {
         return;
     }
     if sess.notes.len() >= MIN_NOTES_TO_ARCHIVE {
-        let summary = sess.summary(None);
+        let area = prefs_area(state);
+        let summary = sess.summary(area.as_ref());
         let notes = sess.notes.clone();
+        let raw = sess.raw.clone();
         if let Ok(mut hist) = state.history.lock() {
-            hist.push(summary, notes);
+            hist.push(summary, notes, raw);
             hist.save(&state.history_path);
         }
         invalidate_advice(state);
@@ -884,7 +932,12 @@ fn analyzer_report_impl(state: &AppState) -> AnalyzerReport {
         let mut summary = summarize(&notes, true, "Demo map", Some(&area));
         summary.source = "demo".into();
         summary.quality = build_quality(&notes, "demo", "demo", "demo", None);
-        return AnalyzerReport { summary, notes };
+        return AnalyzerReport {
+            summary,
+            notes,
+            notes_total: None,
+            notes_archived: None,
+        };
     }
     let sess = state
         .analyzer
@@ -938,21 +991,23 @@ pub fn analyzer_history(state: State<'_, AppState>) -> Vec<HistoryEntry> {
         .unwrap_or_default()
 }
 
-/// Full report (summary + notes) of one archived session.
+/// Full report (summary + notes) of one archived session. The stored
+/// session-time summary/advice is returned as-is; it is not overwritten by the
+/// current cross-session aggregate.
 #[tauri::command]
 pub fn analyzer_history_get(state: State<'_, AppState>, id: u64) -> Option<AnalyzerReport> {
-    let area = prefs_area(&state);
-    let sess = state
-        .analyzer
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
     let rec = state.history.lock().ok()?.get(id)?.clone();
-    let adv = advice_fresh(&state, &sess, area.as_ref(), None);
-    let mut summary = rec.summary;
-    apply_advice(&mut summary, &adv);
+    let archived = rec.notes.len() as u32;
+    let truncated = rec.notes_truncated;
     Some(AnalyzerReport {
-        summary,
+        summary: rec.summary,
         notes: rec.notes,
+        notes_total: if truncated {
+            Some(rec.notes_total as u32)
+        } else {
+            None
+        },
+        notes_archived: if truncated { Some(archived) } else { None },
     })
 }
 

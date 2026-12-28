@@ -58,6 +58,8 @@ const RU = {
   detectFound: (src: string) => `Найдено: ${src} — нажми «Сохранить», чтобы применить`,
   experimental: "экспериментально",
   source: "Источник",
+  archiveTruncated: (archived: number, total: number) =>
+    `В архиве сохранено ${archived} из ${total} нот (сводка — по полной сессии)`,
   speedPressure: "Скорость",
   precisionPressure: "Точность",
   saved: "Сохранено",
@@ -130,6 +132,8 @@ const EN: typeof RU = {
   detectFound: (src: string) => `Found: ${src} — press “Save” to apply`,
   experimental: "experimental",
   source: "Source",
+  archiveTruncated: (archived: number, total: number) =>
+    `Archive stores ${archived} of ${total} notes (summary uses the full session)`,
   speedPressure: "Speed",
   precisionPressure: "Precision",
   saved: "Saved",
@@ -452,6 +456,11 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
               )}
               {isHistory && selectedEntry && (
                 <div className="an-mapdate">{fmtDay(selectedEntry.savedAt, lang)}</div>
+              )}
+              {report?.notesTotal != null && report.notesArchived != null && (
+                <div className="an-mapdate">
+                  {T.archiveTruncated(report.notesArchived, report.notesTotal)}
+                </div>
               )}
               {!isHistory && source === "replay" && (
                 <div className="an-replaymeta">
