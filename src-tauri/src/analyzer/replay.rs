@@ -5,7 +5,7 @@
 
 use super::beatmap::{self, ParsedMap};
 use super::live::summarize;
-use crate::model::{Analyzer, AnalyzerNote, AnalyzerReport, TabletAreaPrefs};
+use crate::model::{Analyzer, AnalyzerNote, AnalyzerReport, CursorPoint, TabletAreaPrefs};
 use lzma_rs::decompress::{Options, UnpackedSize};
 use std::fs;
 use std::io::{self, Cursor, Write};
@@ -676,6 +676,40 @@ struct Press {
     y: f32,
 }
 
+/// Builds a cursor trajectory in osu! pixels (512 x 384) on the map-time
+/// axis from decoded replay frames, dropping dummy/out-of-field samples and
+/// downsampling to at most `max_points` while keeping the last point.
+pub fn cursor_track_from_frames(frames: &[Frame], max_points: usize) -> Vec<CursorPoint> {
+    let mut pts: Vec<CursorPoint> = Vec::new();
+    let mut last_t = f64::NEG_INFINITY;
+    for fr in frames {
+        if !(0.0..=512.0).contains(&fr.x) || !(0.0..=384.0).contains(&fr.y) {
+            continue;
+        }
+        if fr.time_ms < last_t {
+            continue;
+        }
+        last_t = fr.time_ms;
+        pts.push(CursorPoint {
+            t: fr.time_ms,
+            x: fr.x,
+            y: fr.y,
+        });
+    }
+    if max_points > 0 && pts.len() > max_points {
+        let step = (pts.len() as f64 / max_points as f64).ceil().max(1.0) as usize;
+        let mut out: Vec<CursorPoint> = Vec::with_capacity(max_points + 1);
+        for (i, p) in pts.iter().enumerate() {
+            if i % step == 0 || i + 1 == pts.len() {
+                out.push(*p);
+            }
+        }
+        out
+    } else {
+        pts
+    }
+}
+
 /// Builds per-note records from decoded replay frames and the parsed beatmap.
 ///
 /// Per-note judgements are an *estimate* derived from replay key transitions
@@ -787,6 +821,7 @@ pub fn analyze_frames(
                 kind: obj.kind.as_str().to_string(),
                 x: round2(obj.x),
                 y: round2(obj.y),
+                radius: obj.radius,
                 timing_ms: if verdict == "miss" {
                     None
                 } else {
@@ -836,6 +871,7 @@ pub fn analyze_frames(
                 kind: obj.kind.as_str().to_string(),
                 x: round2(obj.x),
                 y: round2(obj.y),
+                radius: obj.radius,
                 timing_ms: None,
                 aim_px,
                 aim_r,
@@ -921,6 +957,8 @@ pub fn analyze_file(
     a.win300 = map.win300;
     a.win100 = map.win100;
     a.win50 = map.win50;
+    a.ar = map.ar;
+    a.approach_ms = map.approach_ms;
     a.metric_version = crate::model::ANALYZER_METRIC_VERSION;
     // Per-note verdicts are estimates reconstructed from replay frames; the
     // summary counts stay consistent with `notes`; official `.osr` header
@@ -938,11 +976,13 @@ pub fn analyze_file(
         )),
     );
     let _ = hdr.max_combo;
+    let cursor_track = cursor_track_from_frames(&frames, 12_000);
     Ok(AnalyzerReport {
         summary: a,
         notes,
         notes_total: None,
         notes_archived: None,
+        cursor_track,
     })
 }
 
@@ -1043,6 +1083,38 @@ mod tests {
         let frames = parse_frames(raw, 0.0);
         assert_eq!(frames.len(), 2);
         assert!((frames[1].time_ms - 10.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn cursor_track_filters_and_downsamples() {
+        let mut frames: Vec<Frame> = Vec::new();
+        for i in 0..10 {
+            frames.push(Frame {
+                time_ms: (i as f64) * 16.0,
+                x: 100.0 + i as f32 * 10.0,
+                y: 200.0,
+                keys: 0,
+            });
+        }
+        // Out-of-field frame is dropped from the trajectory.
+        frames.push(Frame {
+            time_ms: 200.0,
+            x: 900.0,
+            y: 900.0,
+            keys: 0,
+        });
+        let track = cursor_track_from_frames(&frames, 100);
+        assert_eq!(track.len(), 10);
+        assert_eq!(track[0].x, 100.0);
+        assert_eq!(track[9].x, 190.0);
+        let small = cursor_track_from_frames(&frames, 5);
+        assert!(small.len() <= 6);
+        assert!(small.len() >= 2);
+        assert_eq!(small.last().unwrap().x, 190.0);
+        // Downsampled points stay monotonic in time.
+        for w in small.windows(2) {
+            assert!(w[1].t >= w[0].t);
+        }
     }
 
     #[test]

@@ -3,8 +3,8 @@ use super::history::{HistoryEntry, SessionRaw, MIN_NOTES_TO_ARCHIVE};
 use super::{cursor, tablet};
 use crate::hub::AppState;
 use crate::model::{
-    Analyzer, AnalyzerNote, AnalyzerQuality, AnalyzerReport, DetectResult, TabletAdvice,
-    TabletAreaPrefs, ANALYZER_METRIC_VERSION,
+    Analyzer, AnalyzerNote, AnalyzerQuality, AnalyzerReport, CursorPoint, DetectResult,
+    TabletAdvice, TabletAreaPrefs, ANALYZER_METRIC_VERSION,
 };
 use std::collections::HashMap;
 use std::path::Path;
@@ -77,6 +77,8 @@ pub struct AnalyzerSession {
     clock_source: String,
     /// Raw capture metadata archived with the session (map/mods/clock/errors/env).
     raw: SessionRaw,
+    /// Decimated cursor trajectory in osu! px on map time (~30 Hz, bounded).
+    cursor_track: Vec<CursorPoint>,
 }
 
 impl Default for AnalyzerSession {
@@ -102,6 +104,7 @@ impl Default for AnalyzerSession {
             official: [0; 4],
             clock_source: String::new(),
             raw: SessionRaw::current_env(),
+            cursor_track: Vec::new(),
         }
     }
 }
@@ -237,6 +240,8 @@ pub fn summarize(
         win300: 32.0,
         win100: 76.0,
         win50: 120.0,
+        ar: 0.0,
+        approach_ms: 0.0,
         notes: notes.len() as u32,
         hits: hits.len() as u32,
         misses: (notes.len() - hits.len()) as u32,
@@ -345,6 +350,7 @@ impl AnalyzerSession {
         };
         self.active = true;
         self.next_index = 0;
+        self.cursor_track.clear();
         self.raw = SessionRaw::current_env();
         self.raw.map_md5 = self.map_md5.clone();
         self.raw.map_folder = f.folder.to_string();
@@ -382,6 +388,7 @@ impl AnalyzerSession {
         self.archived = false;
         self.prev_errors_len = self.seen_errors_len;
         self.next_index = 0;
+        self.cursor_track.clear();
         self.raw.first_clock_ms = self.last_clock;
         self.raw.last_clock_ms = self.last_clock;
         self.raw.hit_errors.clear();
@@ -428,6 +435,7 @@ impl AnalyzerSession {
             kind: obj.kind.as_str().to_string(),
             x: round2(obj.x),
             y: round2(obj.y),
+            radius: obj.radius,
             timing_ms: None,
             aim_px: aim_px.map(round2),
             aim_r: aim_r.map(round3),
@@ -496,6 +504,7 @@ impl AnalyzerSession {
             kind: obj.kind.as_str().to_string(),
             x: round2(obj.x),
             y: round2(obj.y),
+            radius: obj.radius,
             timing_ms: if verdict == "miss" {
                 None
             } else {
@@ -569,6 +578,27 @@ impl AnalyzerSession {
             return;
         };
         let rect = cursor::client_rect(f.pid);
+        // Capture a bounded map-time cursor trajectory for playfield replay
+        // visualization (~30 Hz; skip samples closer than 16 map-ms).
+        if let Some(r) = rect.as_ref() {
+            if let Some(s) = cursor::nearest(f.now, 60) {
+                let (cx, cy) = cursor::to_osu(s, r);
+                if (0.0..=512.0).contains(&cx) && (0.0..=384.0).contains(&cy) {
+                    let t = clock_now as f64;
+                    let due = self
+                        .cursor_track
+                        .last()
+                        .map(|p| t >= p.t + 16.0)
+                        .unwrap_or(true);
+                    if due {
+                        if self.cursor_track.len() >= 30_000 {
+                            self.cursor_track.drain(0..1_000);
+                        }
+                        self.cursor_track.push(CursorPoint { t, x: cx, y: cy });
+                    }
+                }
+            }
+        }
         let rect_ref = rect.as_ref();
         let lo_base = self.last_clock as f64;
         let hi_base = clock_now as f64;
@@ -635,6 +665,8 @@ impl AnalyzerSession {
             a.win300 = m.win300;
             a.win100 = m.win100;
             a.win50 = m.win50;
+            a.ar = m.ar;
+            a.approach_ms = m.approach_ms;
         }
         a
     }
@@ -649,6 +681,7 @@ impl AnalyzerSession {
             notes: self.notes.clone(),
             notes_total: None,
             notes_archived: None,
+            cursor_track: self.cursor_track.clone(),
         }
     }
 }
@@ -868,6 +901,7 @@ fn demo_notes(tick: u64) -> Vec<AnalyzerNote> {
             kind: if i % 3 == 0 { "slider" } else { "circle" }.into(),
             x: round2(100.0 + (f * 70.0) % 320.0),
             y: round2(80.0 + (f * 41.0) % 220.0),
+            radius: 28.0,
             timing_ms: if miss {
                 None
             } else {
@@ -937,6 +971,8 @@ fn demo_summary(area: Option<&TabletAreaPrefs>, tick: u64) -> Analyzer {
     a.win300 = 32.0;
     a.win100 = 76.0;
     a.win50 = 120.0;
+    a.ar = 8.0;
+    a.approach_ms = beatmap::preempt_ms(8.0);
     a.advice.sessions = 1;
     a
 }
@@ -972,6 +1008,7 @@ fn analyzer_report_impl(state: &AppState) -> AnalyzerReport {
             notes,
             notes_total: None,
             notes_archived: None,
+            cursor_track: Vec::new(),
         };
     }
     let sess = state
@@ -1043,6 +1080,7 @@ pub fn analyzer_history_get(state: State<'_, AppState>, id: u64) -> Option<Analy
             None
         },
         notes_archived: if truncated { Some(archived) } else { None },
+        cursor_track: Vec::new(),
     })
 }
 

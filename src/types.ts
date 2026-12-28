@@ -80,12 +80,19 @@ export interface ResultInfo {
   modsStr: string;
 }
 
+export interface CursorPoint {
+  t: number;
+  x: number;
+  y: number;
+}
+
 export interface AnalyzerNote {
   index: number;
   timeMs: number;
   kind: string;
   x: number;
   y: number;
+  radius?: number;
   timingMs: number | null;
   aimPx: number | null;
   aimR: number | null;
@@ -161,6 +168,8 @@ export interface AnalyzerSummary {
   win300: number;
   win100: number;
   win50: number;
+  ar?: number;
+  approachMs?: number;
   notes: number;
   hits: number;
   misses: number;
@@ -189,6 +198,7 @@ export interface AnalyzerReport {
   notes: AnalyzerNote[];
   notesTotal?: number | null;
   notesArchived?: number | null;
+  cursorTrack?: CursorPoint[] | null;
 }
 
 export interface DetectProbe {
@@ -250,6 +260,8 @@ export const EMPTY_ANALYZER: AnalyzerSummary = {
   win300: 32,
   win100: 76,
   win50: 120,
+  ar: 0,
+  approachMs: 0,
   notes: 0,
   hits: 0,
   misses: 0,

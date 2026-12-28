@@ -61,6 +61,8 @@ pub struct ParsedMap {
     pub speed: f64,
     pub od: f32,
     pub cs: f32,
+    pub ar: f32,
+    pub approach_ms: f32,
     pub radius: f32,
     /// `.osu` format version from the `osu file format vN` header (default 14).
     pub format_version: u32,
@@ -119,6 +121,35 @@ pub fn effective_cs(cs: f32, mods: u32) -> f32 {
     } else {
         base
     }
+}
+
+/// Effective approach rate after mods (EZ halves, HR multiplies by 1.4 up to
+/// 10). Speed mods do not change AR in map time; they only shorten the
+/// wall-clock time in which the map-time preempt elapses.
+pub fn effective_ar(ar: f32, mods: u32) -> f32 {
+    let base = ar.clamp(0.0, 10.0);
+    if mods & MOD_HARD_ROCK != 0 {
+        (base * 1.4).min(10.0)
+    } else if mods & MOD_EASY != 0 {
+        base * 0.5
+    } else {
+        base
+    }
+}
+
+/// osu!standard approach time (preempt) in map-time milliseconds for an
+/// already modified approach rate:
+///   AR < 5: 1200 + 120 * (5 - AR)
+///   AR >= 5: 1200 - 150 * (AR - 5)
+/// AR 5 = 1200 ms, AR 8 = 750 ms, AR 10 = 450 ms, AR 0 = 1800 ms.
+pub fn preempt_ms(ar: f32) -> f32 {
+    let ar = ar.clamp(0.0, 10.0) as f64;
+    let ms = if ar < 5.0 {
+        1200.0 + (5.0 - ar) * 120.0
+    } else {
+        1200.0 - (ar - 5.0) * 150.0
+    };
+    ms as f32
 }
 
 /// Stable's osu!standard hit windows on the map/audio clock:
@@ -262,6 +293,7 @@ pub fn parse(path: &Path, mods: u32) -> Option<ParsedMap> {
     let mut format_version: u32 = 14;
     let mut cs = 5.0f32;
     let mut od = 5.0f32;
+    let mut ar = 5.0f32;
     let mut slider_multiplier = 1.4f32;
     let mut timing_points: Vec<(f64, f64, bool)> = Vec::new();
     let mut raw_objects: Vec<RawObj> = Vec::new();
@@ -303,6 +335,7 @@ pub fn parse(path: &Path, mods: u32) -> Option<ParsedMap> {
                     match k.trim() {
                         "CircleSize" => cs = val,
                         "OverallDifficulty" => od = val,
+                        "ApproachRate" => ar = val,
                         "SliderMultiplier" => slider_multiplier = val.max(0.1),
                         _ => {}
                     }
@@ -376,6 +409,8 @@ pub fn parse(path: &Path, mods: u32) -> Option<ParsedMap> {
 
     let eff_cs = effective_cs(cs, mods);
     let eff_od = effective_od(od, mods);
+    let eff_ar = effective_ar(ar, mods);
+    let approach_ms = preempt_ms(eff_ar);
     let radius = radius_for_cs(eff_cs);
     let (win300, win100, win50) = stable_windows(eff_od);
     let map_offset = if format_version < 5 {
@@ -438,6 +473,8 @@ pub fn parse(path: &Path, mods: u32) -> Option<ParsedMap> {
         speed,
         od: eff_od,
         cs: eff_cs,
+        ar: eff_ar,
+        approach_ms,
         radius,
         format_version,
         score_v2,
@@ -518,6 +555,21 @@ mod tests {
         let sv2 = parse(&path, MOD_SCORE_V2).unwrap();
         assert!(sv2.score_v2);
         assert_eq!(sv2.judge(ObjKind::Slider, 40.0), Some("100"));
+    }
+
+    #[test]
+    fn ar_preempt_and_mods() {
+        assert!((preempt_ms(5.0) - 1200.0).abs() < 1e-3);
+        assert!((preempt_ms(8.0) - 750.0).abs() < 1e-3);
+        assert!((preempt_ms(10.0) - 450.0).abs() < 1e-3);
+        assert!((preempt_ms(0.0) - 1800.0).abs() < 1e-3);
+        assert!((preempt_ms(2.5) - 1500.0).abs() < 1e-3);
+        assert!((effective_ar(5.0, MOD_HARD_ROCK) - 7.0).abs() < 1e-6);
+        assert!((effective_ar(5.0, MOD_EASY) - 2.5).abs() < 1e-6);
+        let body = "osu file format v14\n[General]\nMode: 0\n[Difficulty]\nCircleSize: 4\nOverallDifficulty: 5\nApproachRate: 8\n[HitObjects]\n100,100,1000,1,0,0:0:0:0:\n";
+        let m = map(body);
+        assert!((m.ar - 8.0).abs() < 1e-6);
+        assert!((m.approach_ms - 750.0).abs() < 1e-3);
     }
 
     #[test]

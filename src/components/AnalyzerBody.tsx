@@ -17,8 +17,10 @@ import type {
   AnalyzerNote,
   AnalyzerReport,
   AnalyzerSummary,
+  CursorPoint,
   DetectResult,
 } from "../types";
+const EMPTY_CURSOR_TRACK: CursorPoint[] = [];
 import { AnalyzerTimeline } from "./AnalyzerTimeline";
 import { AnalyzerViz } from "./AnalyzerViz";
 
@@ -279,6 +281,7 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
   const [filter, setFilter] = useState<Filter>("all");
   const [view, setView] = useState<View>("viz");
   const [activeNoteIndex, setActiveNoteIndex] = useState<number | null>(null);
+  const [playTime, setPlayTime] = useState<number | null>(null);
   const [seek, setSeek] = useState<{ timeMs: number; seq: number } | null>(null);
   const seekSeq = useRef(0);
   const syncedArea = useRef(false);
@@ -520,6 +523,9 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
 
   const onTimelineActive = useCallback((idx: number | null) => {
     setActiveNoteIndex(idx);
+  }, []);
+  const onTimelineTime = useCallback((t: number) => {
+    setPlayTime(t);
   }, []);
   const seekNote = useCallback((n: AnalyzerNote) => {
     seekSeq.current += 1;
@@ -863,7 +869,9 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
             notes={notes}
             resetKey={timelineKey}
             seek={seek}
+            followEnd={!isHistory && source !== "replay"}
             onActiveIndex={onTimelineActive}
+            onTime={onTimelineTime}
             lang={lang}
           />
         )}
@@ -924,6 +932,8 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
                 summary={summary}
                 lang={lang}
                 activeIndex={activeNoteIndex}
+                timeMs={playTime}
+                cursorTrack={report.cursorTrack ?? EMPTY_CURSOR_TRACK}
               />
             ) : (
               <div className="an-empty">{T.noNotes}</div>

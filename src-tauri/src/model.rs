@@ -157,6 +157,8 @@ pub struct AnalyzerNote {
     pub kind: String,
     pub x: f32,
     pub y: f32,
+    /// Hit-object radius in osu! pixels (CS + mods). 0 if unknown (old data).
+    pub radius: f32,
     /// Signed timing error in ms (positive = late). None for misses.
     pub timing_ms: Option<f32>,
     /// Cursor distance from the object centre at the press, osu! px.
@@ -257,6 +259,10 @@ pub struct Analyzer {
     pub win300: f32,
     pub win100: f32,
     pub win50: f32,
+    /// Effective approach rate (EZ/HR applied) and its map-time approach
+    /// (preempt) in milliseconds; 0 when unknown/old data.
+    pub ar: f32,
+    pub approach_ms: f32,
     pub notes: u32,
     pub hits: u32,
     pub misses: u32,
@@ -284,6 +290,16 @@ pub struct Analyzer {
     pub advice: TabletAdvice,
 }
 
+/// Cursor position sample in osu! playfield pixels (512 x 384) on the
+/// map/audio time axis.
+#[derive(Clone, Copy, Serialize, Deserialize, Default, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CursorPoint {
+    pub t: f64,
+    pub x: f32,
+    pub y: f32,
+}
+
 #[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AnalyzerReport {
@@ -296,6 +312,11 @@ pub struct AnalyzerReport {
     /// Number of notes actually present in `notes` for truncated archives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes_archived: Option<u32>,
+    /// Cursor trajectory in osu! pixels for playfield replay visualization.
+    /// Empty for archived history sessions (current history schema does not
+    /// persist the cursor track).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cursor_track: Vec<CursorPoint>,
 }
 
 #[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]

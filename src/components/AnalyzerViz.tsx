@@ -1,7 +1,7 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { signed } from "../analyzerText";
 import { dict, type Lang } from "../i18n";
-import type { AnalyzerNote, AnalyzerSummary } from "../types";
+import type { AnalyzerNote, AnalyzerSummary, CursorPoint } from "../types";
 
 const RU = {
   timingTitle: "Тайминг по нотам",
@@ -40,6 +40,15 @@ const RU = {
   m300: "окно 300",
   m100: "окно 100",
   m50: "окно 50",
+  gameTitle: "Игровое поле",
+  gameTab: "Игра",
+  aimTab: "Аим",
+  gameHint:
+    "Курсор и траектория идут по таймлайну; ноты появляются заранее по AR и исчезают после нажатия/окна — как в игре.",
+  noTrack: "Траектория курсора недоступна для этой сессии.",
+  legendNote: "нота",
+  legendApproach: "окружность подхода",
+  legendCursor: "курсор",
 };
 
 const EN: typeof RU = {
@@ -79,6 +88,15 @@ const EN: typeof RU = {
   m300: "300 window",
   m100: "100 window",
   m50: "50 window",
+  gameTitle: "Playfield",
+  gameTab: "Game",
+  aimTab: "Aim",
+  gameHint:
+    "Cursor and trail follow the timeline; notes appear ahead by AR and disappear after hit/window — like in game.",
+  noTrack: "Cursor trajectory is not available for this session.",
+  legendNote: "note",
+  legendApproach: "approach circle",
+  legendCursor: "cursor",
 };
 
 function pct(v: number): string {
@@ -307,6 +325,327 @@ function TimingChart({
   );
 }
 
+function verdictColor(verdict: string): string {
+  if (verdict === "300") return "#32d74b";
+  if (verdict === "100") return "#ffd60a";
+  if (verdict === "50") return "#ff9f0a";
+  return "#ff453a";
+}
+
+function noteRadius(n: AnalyzerNote): number {
+  return n.radius != null && n.radius > 2 ? n.radius : 28;
+}
+
+/// Interpolates cursor position at map time `t`. Returns null when there is
+/// no sample within 300 ms (e.g. a long replay gap), instead of inventing a
+/// position across the gap.
+function cursorAt(track: CursorPoint[], t: number): CursorPoint | null {
+  if (track.length === 0) return null;
+  const first = track[0];
+  const last = track[track.length - 1];
+  if (t < first.t) return first.t - t <= 300 ? first : null;
+  if (t >= last.t) return t - last.t <= 300 ? last : null;
+  let lo = 0;
+  let hi = track.length - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (track[mid].t <= t) lo = mid;
+    else hi = mid;
+  }
+  const a = track[lo];
+  const b = track[hi];
+  if (t - a.t > 300 || b.t - t > 300) return null;
+  const span = b.t - a.t;
+  if (span <= 0) return a;
+  const f = (t - a.t) / span;
+  return { t, x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
+}
+
+function trailPoints(
+  track: CursorPoint[],
+  t: number,
+  windowMs: number,
+): CursorPoint[] {
+  if (track.length === 0) return [];
+  const startT = t - windowMs;
+  let lo = 0;
+  let hi = track.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (track[mid].t < startT) lo = mid + 1;
+    else hi = mid;
+  }
+  let end = track.length;
+  {
+    let l = lo;
+    let h = track.length;
+    while (l < h) {
+      const mid = (l + h) >> 1;
+      if (track[mid].t <= t) l = mid + 1;
+      else h = mid;
+    }
+    end = l;
+  }
+  const start = Math.max(0, lo - 1);
+  const pts = track.slice(start, end);
+  const cur = cursorAt(track, t);
+  if (cur && (pts.length === 0 || pts[pts.length - 1].t < t)) pts.push(cur);
+  if (pts.length > 700) {
+    const step = Math.ceil(pts.length / 700);
+    return pts.filter((_, i) => i % step === 0 || i === pts.length - 1);
+  }
+  return pts;
+}
+
+function polylineOf(pts: CursorPoint[]): string {
+  return pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+}
+
+function Playfield({
+  notes,
+  summary,
+  cursorTrack,
+  timeMs,
+  activeIndex,
+  lang,
+}: {
+  notes: AnalyzerNote[];
+  summary: AnalyzerSummary;
+  cursorTrack: CursorPoint[];
+  timeMs: number | null;
+  activeIndex: number | null;
+  lang: Lang;
+}) {
+  const T = dict(lang, RU, EN);
+  const minT = notes.length ? notes[0].timeMs : 0;
+  const maxT = notes.length ? notes[notes.length - 1].timeMs : 0;
+  const t = timeMs ?? (summary.source === "replay" ? minT : maxT);
+  const approach =
+    summary.approachMs != null && summary.approachMs > 0 ? summary.approachMs : 800;
+  const win50 = Math.max(1, summary.win50 || 120);
+
+  const fullTrail = useMemo(() => {
+    if (cursorTrack.length === 0) return "";
+    if (cursorTrack.length <= 1200) return polylineOf(cursorTrack);
+    const step = Math.ceil(cursorTrack.length / 1200);
+    return polylineOf(cursorTrack.filter((_, i) => i % step === 0 || i === cursorTrack.length - 1));
+  }, [cursorTrack]);
+
+  const trail = useMemo(() => {
+    if (cursorTrack.length === 0) return { older: "", newer: "", cursor: null as CursorPoint | null };
+    const pts = trailPoints(cursorTrack, t, 3500);
+    const cursor = cursorAt(cursorTrack, t);
+    if (pts.length < 2) {
+      return { older: "", newer: "", cursor };
+    }
+    const splitT = t - 1200;
+    let idx = 0;
+    while (idx < pts.length && pts[idx].t < splitT) idx += 1;
+    const older = polylineOf(pts.slice(0, Math.min(pts.length, idx + 1)));
+    const newer = polylineOf(pts.slice(Math.max(0, idx - 1)));
+    return {
+      older: older.includes(",") ? older : "",
+      newer: newer.includes(",") ? newer : "",
+      cursor,
+    };
+  }, [cursorTrack, t]);
+
+  const visible = [];
+  for (const n of notes) {
+    const appear = n.timeMs - approach;
+    const hitAt = n.timeMs + Math.max(0, n.timingMs ?? 0);
+    const hideAt = n.verdict === "miss" ? n.timeMs + win50 + 60 : hitAt + 140;
+    if (t < appear || t > hideAt) continue;
+    visible.push(n);
+  }
+
+  return (
+    <div className="an-viz__field">
+      <svg
+        viewBox={`0 0 ${MAP_W} ${MAP_H}`}
+        className="an-viz__svg an-viz__svg--map"
+        role="img"
+        aria-label={T.gameTitle}
+      >
+        <rect x={0} y={0} width={MAP_W} height={MAP_H} fill="rgba(255,255,255,0.025)" />
+        {[128, 256, 384].map((x) => (
+          <line key={`vx${x}`} x1={x} x2={x} y1={0} y2={MAP_H} stroke="rgba(255,255,255,0.05)" strokeWidth={1} />
+        ))}
+        {[96, 192, 288].map((y) => (
+          <line key={`hy${y}`} x1={0} x2={MAP_W} y1={y} y2={y} stroke="rgba(255,255,255,0.05)" strokeWidth={1} />
+        ))}
+
+        {/* full faint trail + recent trail + cursor */}
+        {fullTrail && (
+          <polyline
+            points={fullTrail}
+            fill="none"
+            stroke="rgba(138,216,251,0.14)"
+            strokeWidth={1}
+            vectorEffect="non-scaling-stroke"
+          />
+        )}
+        {trail.older && (
+          <polyline
+            points={trail.older}
+            fill="none"
+            stroke="rgba(255,255,255,0.30)"
+            strokeWidth={1.2}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        )}
+        {trail.newer && (
+          <polyline
+            points={trail.newer}
+            fill="none"
+            stroke="rgba(138,216,251,0.88)"
+            strokeWidth={1.7}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        )}
+
+        {visible.map((n) => {
+          const r = noteRadius(n);
+          const dt = n.timeMs - t; // > 0 = approaching
+          const appearAt = n.timeMs - approach;
+          const fadeIn = Math.min(1, Math.max(0, (t - appearAt) / Math.max(1, Math.min(250, approach * 0.25))));
+          const alpha = 0.35 + 0.65 * fadeIn;
+          const progress = dt > 0 ? Math.min(1, dt / approach) : 0;
+          const approachR = dt > 0 ? r * (1 + 2.4 * progress) : r;
+          const color = t >= n.timeMs ? verdictColor(n.verdict) : "#bfe6ff";
+          const isActive = activeIndex != null && n.index === activeIndex;
+          return (
+            <g key={n.index} opacity={alpha}>
+              {dt > 0 && (
+                <circle
+                  cx={n.x}
+                  cy={n.y}
+                  r={approachR}
+                  fill="none"
+                  stroke={color}
+                  strokeOpacity={0.28 + 0.5 * (1 - progress)}
+                  strokeWidth={1.2}
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+              {isActive && (
+                <circle
+                  cx={n.x}
+                  cy={n.y}
+                  r={r + 6}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.88)"
+                  strokeWidth={1.4}
+                  strokeDasharray="4 3"
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+              <circle
+                cx={n.x}
+                cy={n.y}
+                r={r}
+                fill="rgba(10,14,22,0.55)"
+                stroke={color}
+                strokeWidth={isActive ? 2.4 : 1.6}
+                vectorEffect="non-scaling-stroke"
+              />
+              {n.kind === "slider" && (
+                <circle
+                  cx={n.x}
+                  cy={n.y}
+                  r={r * 0.45}
+                  fill="none"
+                  stroke={color}
+                  strokeOpacity={0.55}
+                  strokeWidth={1}
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+              <text
+                x={n.x}
+                y={n.y + 3}
+                textAnchor="middle"
+                fontSize={Math.max(7, Math.min(11, r * 0.42))}
+                fill="rgba(255,255,255,0.55)"
+                style={{ pointerEvents: "none" }}
+              >
+                {n.index + 1}
+              </text>
+              {n.verdict === "miss" && t >= n.timeMs + win50 && (
+                <g stroke="#ff453a" strokeWidth={2} strokeLinecap="round">
+                  <line x1={n.x - 5} y1={n.y - 5} x2={n.x + 5} y2={n.y + 5} />
+                  <line x1={n.x + 5} y1={n.y - 5} x2={n.x - 5} y2={n.y + 5} />
+                </g>
+              )}
+            </g>
+          );
+        })}
+
+        {trail.cursor && (
+          <g pointerEvents="none">
+            <circle
+              cx={trail.cursor.x}
+              cy={trail.cursor.y}
+              r={9}
+              fill="rgba(138,216,251,0.16)"
+              stroke="rgba(255,255,255,0.92)"
+              strokeWidth={1.4}
+              vectorEffect="non-scaling-stroke"
+            />
+            <line
+              x1={trail.cursor.x - 12}
+              y1={trail.cursor.y}
+              x2={trail.cursor.x - 5}
+              y2={trail.cursor.y}
+              stroke="rgba(255,255,255,0.72)"
+              strokeWidth={1}
+              vectorEffect="non-scaling-stroke"
+            />
+            <line
+              x1={trail.cursor.x + 5}
+              y1={trail.cursor.y}
+              x2={trail.cursor.x + 12}
+              y2={trail.cursor.y}
+              stroke="rgba(255,255,255,0.72)"
+              strokeWidth={1}
+              vectorEffect="non-scaling-stroke"
+            />
+            <line
+              x1={trail.cursor.x}
+              y1={trail.cursor.y - 12}
+              x2={trail.cursor.x}
+              y2={trail.cursor.y - 5}
+              stroke="rgba(255,255,255,0.72)"
+              strokeWidth={1}
+              vectorEffect="non-scaling-stroke"
+            />
+            <line
+              x1={trail.cursor.x}
+              y1={trail.cursor.y + 5}
+              x2={trail.cursor.x}
+              y2={trail.cursor.y + 12}
+              stroke="rgba(255,255,255,0.72)"
+              strokeWidth={1}
+              vectorEffect="non-scaling-stroke"
+            />
+            <circle cx={trail.cursor.x} cy={trail.cursor.y} r={2.4} fill="#ffffff" />
+          </g>
+        )}
+      </svg>
+      <div className="an-viz__field-foot">
+        <span className="an-viz__field-hint">
+          {T.gameHint}
+          {cursorTrack.length === 0 && ` ${T.noTrack}`}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 const MAP_W = 512;
 const MAP_H = 384;
 
@@ -431,13 +770,28 @@ export function AnalyzerViz({
   summary,
   lang,
   activeIndex,
+  timeMs = null,
+  cursorTrack = [],
 }: {
   notes: AnalyzerNote[];
   summary: AnalyzerSummary;
   lang: Lang;
   activeIndex?: number | null;
+  timeMs?: number | null;
+  cursorTrack?: CursorPoint[];
 }) {
   const T = dict(lang, RU, EN);
+  const [fieldMode, setFieldMode] = useState<"game" | "aim">("game");
+
+  const timingEl = useMemo(
+    () => <TimingChart notes={notes} summary={summary} lang={lang} activeIndex={activeIndex} />,
+    [notes, summary, lang, activeIndex],
+  );
+  const aimEl = useMemo(
+    () => <AimMap notes={notes} lang={lang} activeIndex={activeIndex} />,
+    [notes, lang, activeIndex],
+  );
+
   return (
     <div className="an-viz">
       <div className="an-viz__block">
@@ -450,22 +804,60 @@ export function AnalyzerViz({
             <span><i className="is-miss" /> {T.miss}</span>
           </div>
         </div>
-        <TimingChart notes={notes} summary={summary} lang={lang} activeIndex={activeIndex} />
+        {timingEl}
         <div className="an-viz__hint">{T.timingHint}</div>
       </div>
 
       <div className="an-viz__split">
         <div className="an-viz__block an-viz__block--map">
           <div className="an-viz__head">
-            <span className="an-viz__title">{T.playfieldTitle}</span>
-            <div className="an-viz__legend">
-              <span><i className="is-great" /> {T.legendPrecise}</span>
-              <span><i className="is-ok" /> {T.legendGood}</span>
-              <span><i className="is-meh" /> {T.legendMeh}</span>
-              <span><i className="is-miss" /> {T.legendBad}</span>
+            <span className="an-viz__title">
+              {fieldMode === "game" ? T.gameTitle : T.playfieldTitle}
+            </span>
+            <div className="an-fieldmodes">
+              <button
+                type="button"
+                className={fieldMode === "game" ? "is-active" : ""}
+                onClick={() => setFieldMode("game")}
+              >
+                {T.gameTab}
+              </button>
+              <button
+                type="button"
+                className={fieldMode === "aim" ? "is-active" : ""}
+                onClick={() => setFieldMode("aim")}
+              >
+                {T.aimTab}
+              </button>
             </div>
+            {fieldMode === "game" ? (
+              <div className="an-viz__legend">
+                <span><i className="is-great" /> {T.legendNote}</span>
+                <span><i className="is-ok" /> {T.legendApproach}</span>
+                <span><i className="is-meh" /> {T.legendCursor}</span>
+                <span><i className="is-miss" /> {T.miss}</span>
+              </div>
+            ) : (
+              <div className="an-viz__legend">
+                <span><i className="is-great" /> {T.legendPrecise}</span>
+                <span><i className="is-ok" /> {T.legendGood}</span>
+                <span><i className="is-meh" /> {T.legendMeh}</span>
+                <span><i className="is-miss" /> {T.legendBad}</span>
+              </div>
+            )}
           </div>
-          <AimMap notes={notes} lang={lang} activeIndex={activeIndex} />
+          {fieldMode === "game" ? (
+            <Playfield
+              notes={notes}
+              summary={summary}
+              cursorTrack={cursorTrack}
+              timeMs={timeMs}
+              activeIndex={activeIndex ?? null}
+              lang={lang}
+            />
+          ) : (
+            aimEl
+          )}
         </div>
 
         <div className="an-viz__block an-viz__side">

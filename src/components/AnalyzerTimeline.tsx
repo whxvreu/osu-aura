@@ -110,13 +110,18 @@ export function AnalyzerTimeline({
   notes,
   resetKey,
   seek,
+  followEnd = false,
   onActiveIndex,
+  onTime,
   lang,
 }: {
   notes: AnalyzerNote[];
   resetKey: string;
   seek: { timeMs: number; seq: number } | null;
+  /** true = default position follows the latest note (live); false = start. */
+  followEnd?: boolean;
   onActiveIndex: (index: number | null) => void;
+  onTime?: (timeMs: number) => void;
   lang: Lang;
 }) {
   const T = dict(lang, RU, EN);
@@ -127,7 +132,8 @@ export function AnalyzerTimeline({
   const minT = ordered.length ? ordered[0].timeMs : 0;
   const maxT = ordered.length ? ordered[ordered.length - 1].timeMs : 0;
   const span = Math.max(1, maxT - minT);
-  // null = follow the end (latest note), e.g. a live session or freshly loaded report.
+  const defaultTime = followEnd ? maxT : minT;
+  // null = default position (start for replay/history, end for live).
   const [time, setTime] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -153,28 +159,29 @@ export function AnalyzerTimeline({
       const dt = Math.max(0, now - last);
       last = now;
       setTime((prev) => {
-        const cur = prev == null ? minT : prev;
+        const cur = prev == null ? defaultTime : prev;
         return Math.min(maxT, cur + dt);
       });
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, ordered.length, minT, maxT]);
+  }, [playing, ordered.length, defaultTime, maxT]);
 
   useEffect(() => {
     if (playing && time != null && time >= maxT) setPlaying(false);
   }, [playing, time, maxT]);
 
+  const curTime = Math.max(minT, Math.min(maxT, time == null ? defaultTime : time));
+
   const activePos = useMemo(() => {
     if (ordered.length === 0) return -1;
-    if (time == null) return ordered.length - 1;
     let lo = 0;
     let hi = ordered.length - 1;
     let ans = 0;
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
-      if (ordered[mid].timeMs <= time + 0.001) {
+      if (ordered[mid].timeMs <= curTime + 0.001) {
         ans = mid;
         lo = mid + 1;
       } else {
@@ -182,7 +189,7 @@ export function AnalyzerTimeline({
       }
     }
     return ans;
-  }, [ordered, time]);
+  }, [ordered, curTime]);
 
   const active = activePos >= 0 ? ordered[activePos] : null;
 
@@ -190,9 +197,12 @@ export function AnalyzerTimeline({
     onActiveIndex(active ? active.index : null);
   }, [active?.index, resetKey, onActiveIndex]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    onTime?.(curTime);
+  }, [curTime, onTime]);
+
   if (ordered.length === 0) return null;
 
-  const curTime = time == null ? maxT : Math.max(minT, Math.min(maxT, time));
   const frac = span > 0 ? (curTime - minT) / span : 0;
 
   const timeFromClientX = (clientX: number): number => {
@@ -227,7 +237,7 @@ export function AnalyzerTimeline({
     }
     if (ordered.length <= 1) return;
     let start = curTime;
-    if (time == null || start >= maxT - 0.5) start = minT;
+    if (start >= maxT - 0.5) start = minT;
     setTime(start);
     setPlaying(true);
   };
