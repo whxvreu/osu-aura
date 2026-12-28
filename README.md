@@ -1,5 +1,14 @@
 <p align="center">
-  <img src="assets/readme/hero.png" alt="osu! Aura — Dynamic Island overlay для osu!standard" width="100%" />
+  <b>English</b> ·
+  <a href="README.ru.md">Русский</a> ·
+  <a href="README.zh-CN.md">简体中文</a> ·
+  <a href="README.ja.md">日本語</a> ·
+  <a href="README.ko.md">한국어</a> ·
+  <a href="README.es.md">Español</a>
+</p>
+
+<p align="center">
+  <img src="assets/readme/hero.png" alt="osu! Aura — Dynamic Island overlay for osu!standard" width="100%" />
 </p>
 
 <p align="center">
@@ -7,170 +16,175 @@
   <a href="../../releases/latest"><img alt="Downloads" src="https://img.shields.io/github/downloads/whxvreu/osu-aura/total?style=for-the-badge&label=downloads&color=5e8bff" /></a>
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-7c5cff?style=for-the-badge" />
   <img alt="Mode" src="https://img.shields.io/badge/mode-osu!standard-ff6bb5?style=for-the-badge" />
-  <img alt="Language" src="https://img.shields.io/badge/interface-RU%20%2F%20EN-4fd1c5?style=for-the-badge" />
+  <img alt="Languages" src="https://img.shields.io/badge/README-6%20languages-4fd1c5?style=for-the-badge" />
 </p>
 
 <p align="center">
-  <b>Dynamic Island-стиль оверлей для osu!standard (osu! stable):</b> live PP, точность, комбо, поиск и скачивание карт,<br/>
-  профили игроков, лидерборды и Discord Rich Presence — всё в одном плавающем острове.
+  <b>Dynamic Island-style overlay for osu!standard (osu! stable):</b> live PP, accuracy, combo and hit error, song visualizer,<br/>
+  beatmap search with one-click download, profiles, leaderboards, in-island chat and Discord Rich Presence —<br/>
+  all on top of the game, without touching its files.
 </p>
 
 <p align="center">
-  <a href="../../releases/latest"><b>⬇ Скачать последний релиз</b></a>
-  &nbsp;·&nbsp; <a href="#установка">Установка</a>
-  &nbsp;·&nbsp; <a href="#возможности">Возможности</a>
-  &nbsp;·&nbsp; <a href="#управление">Управление</a>
-  &nbsp;·&nbsp; <a href="#сборка-из-исходников">Сборка</a>
+  <a href="../../releases/latest"><b>⬇ Download latest release</b></a>
+  &nbsp;·&nbsp; <a href="#installation">Installation</a>
+  &nbsp;·&nbsp; <a href="#analyzer-20">Analyzer</a>
+  &nbsp;·&nbsp; <a href="#controls">Controls</a>
+  &nbsp;·&nbsp; <a href="#build-from-source">Build</a>
 </p>
 
 <p align="center">
-  <img src="assets/readme/gameplay.png" width="100%" alt="osu! Aura во время игры" />
-  <br/><sub>Во время игры: мини-пилюля с эквалайзером и кольцо прогресса карты, а вокруг — виджеты статистики</sub>
+  <img src="assets/readme/gameplay.png" width="100%" alt="osu! Aura during gameplay" />
+  <br/><sub>Live gameplay: compact island expanded with accuracy, combo, live PP, score and hit stats.</sub>
 </p>
 
 ---
 
-## Возможности
+## Features
 
 <p align="center">
-  <img src="assets/readme/features.png" width="100%" alt="Возможности osu! Aura" />
+  <img src="assets/readme/features.png" width="100%" alt="osu! Aura features" />
 </p>
 
 ### Dynamic Island
-- **Компактный вид:** обложка карты, название, артист · сложность, моды и **визуализатор реального звука** (WebAudio-анализ аудиофайла карты, синхронизированный со временем игры из памяти osu!).
-- **Во время игры** остров сжимается в мини-пилюлю 150×58, а рядом появляется отдельное кольцо прогресса карты. Удержание ЛКМ (время настраивается, 0.3–2 с) раскрывает подробную панель: accuracy + грейд, счёт, live PP (+ дельта) и FC PP, комбо, хиты 300/100/50/miss, прогресс и время.
-- **Экран результата / реплея:** рядом с островом — PP-кружок за этот скор; при раскрытии он «вливается» в остров, и показывается статистика именно этого скора (accuracy, грейд, счёт, PP за скор и Map PP, комбо, хиты, моды, звёзды).
-- Оверлей виден **только поверх osu!** — при переключении в другое приложение он скрывается и возвращается вместе с игрой.
+- **Idle island:** osu! status, player name and state, compact PP/search panel trigger and an **optional real-game audio visualizer** (WebAudio capture of the osu! audio stream, synced to the song playing in osu!).
+- **During gameplay:** the island expands to show accuracy + grade ring, combo, live PP (+ delta on this map) and FC PP, score, per-hit counts (300/100/50/miss), and song progress/time. With a mouse hover (0.3–2 s, configurable) it smoothly switches to detailed mode.
+- **Results/replay screen:** PP earned on the play, click the results card to open the Analyzer for that map, plus the full results breakdown (accuracy, combo, score, PP, map PP, mods, hits, time).
+- **Overlay only:** Aura reads osu! memory and renders over the game; it never writes into osu! files.
 
-### Виджеты
-| Виджет | Размер | Содержимое |
+### Widgets
+| Widget | Size | Contents |
 | --- | --- | --- |
-| Accuracy | 148×148 | кольцо точности, хиты 300/100/50/miss |
-| Grade | 148×148 | текущая оценка SS / S / A… |
-| Combo | 148×148 | текущее комбо и мини-полоса до максимума карты |
-| Live PP | 176×54 | компактный live PP во время игры и в idle |
-| Map PP | 308×112 | сколько PP даст выбранная карта (SS FC, с учётом модов) |
-| Score | 308×148 | счёт, точность, комбо, грейд |
-| Hit Error · UR | 308×148 | график ошибок попаданий, UR, early/late, среднее |
-| Player HP | 308×148 | аватар, ник и полоса здоровья |
-| Map Progress | 440×112 | карта, звёзды, BPM, прогресс, время, хиты, грейд |
+| Accuracy | 148×148 | Accuracy ring and 300/100/50/miss counters |
+| Grade | 148×148 | Live grade: SS / S / A… |
+| Combo | 148×148 | Current combo, max combo progress |
+| Live PP | 176×54 | Real-time live PP during gameplay, compact in idle |
+| Map PP | 308×112 | How much PP the selected map gives (SS FC, with current mods) |
+| Score | 308×148 | Score, accuracy, combo and grade |
+| Hit Error · UR | 308×148 | Hit error graph from memory, UR, early/late, average |
+| Player HP | 308×148 | Avatar, player name and HP bar |
+| Map Progress | 440×112 | Map, mods, BPM, objects, time, hits and grade |
 
-Все виджеты перетаскиваются, растягиваются за уголок (контент масштабируется), скрываются в «Библиотеке» и раскладываются по профилям.
+All widgets are resizable, moved around the screen, snapped to a grid (optional), hidden/shown, and saved in **layout profiles** (e.g. play, stream, replays).
 
-### Поиск по osu! прямо в острове
-В главном меню или song select зажми ЛКМ на острове — он раскроется в панель поиска, которая работает через osu! API v2 (OAuth-вход через основной браузер):
+### Analyzer 2.0
+A full Analyzer window (`Analyzer` in the launcher) that works on **live sessions**, **saved history** and **any uploaded `.osr` replay**:
+- **Load a replay:** press **“Load replay”** in the session card and pick any `.osr`. The map is found by the replay's MD5 in `osu!\Songs` / `osu!.db`; supported errors are explained in human-readable form.
+- **Timeline:** annotation track with every note coloured by verdict (300/100/50/miss). Drag/click to scrub, play/pause (1× map time), step through notes with `‹/›` or `←/→`, `Home/End`, `Space`. The timeline sits under the playfield; in the Table/Traits tabs it is shown above.
+- **Game playfield:** notes appear ahead of time by AR with shrinking approach circles and fade out after being hit / the 50-window, like in the game. The cursor and its trail (full faint path, recent bright trail) are drawn on the playfield, with click ripples and a K1–K4 key-state HUD (real key transitions for replays, approximate hit pulses for live). An “Aim” mode keeps the classic aim-error map.
+- **Per-note table & timing chart:** timing error graph with OD windows, aim error map, sortable/filterable per-note table; clicking a row seeks the timeline.
+- **Statistics:** population σ, UR = 10σ, 95% CI for mean and UR, p50/p90/p99 |error|, early/late by sign, `ok / insufficient_data / no_data` and data-quality flags. Estimated counts are compared with official counters (replay header / live memory) and mismatches are flagged.
+- **Traits tab:** descriptive session traits — Speed (NPS, 5-second peak, jump speed), Stamina (dense stretches, σ drift), Aim (aimR, edge share, misses), Timing precision (σ, UR, bias), Consistency (hit rate, σ spread across segments), map/input context (AR/preempt, windows, click rate/hold) and a per-segment table. The 0–100 indices are explicitly labelled **heuristic descriptive scales**, not an official osu! rating or a validated skill model.
+- **Swipe history:** Analyzer sessions are archived with schema/metric versions, raw capture metadata, honest note-truncation flags and migration/recompute of old archives.
+- **Honest limits:** per-note judgements from replay frames are estimates (frame cadence ~60 Hz); live `hit_errors`/clock semantics still require in-game validation; slider ticks/tails and notelock are not fully modelled yet. The Tablet Advisor abstains from recommendations until its model is validated.
 
-- **Карты** — поиск по названию/артисту/мапперу, статус, сортировка, фильтры по жанру, языку, наличию видео и сториборда; обложки, сложности со звёздами, BPM, избранное, прослушивания. Кнопка **«Скачать»** тянет `.osz` и автоматически открывает его в osu! для импорта.
-- **Игроки** — подвкладки **Поиск / Performance / Score**: поиск игроков по нику или ID и лидерборды как на сайте osu! с фильтром по стране и подгрузкой страниц.
-- **Профиль игрока** — аватар, флаг, PP, глобальный и страновой ранг, точность, уровень, время в игре, хиты, комбо, счётчики SS/S/A (включая silver) и топ-5 лучших скоров.
-- **Страница карты** — открывается кликом по карточке карты или по скору в профиле: описание, теги, выбор сложности и **лидерборд** выбранной сложности (глобальный / по стране), скачивание `.osz`, переход на osu.ppy.sh.
-- **Чат** — кнопка слева от профиля открывает твои сообщения из [чата osu!](https://osu.ppy.sh/community/chat) **прямо в острове**: список личных диалогов и публичных каналов, история сообщений, автообновление. При первом открытии Aura попросит вставить cookie `osu_session` из браузера (там ты уже авторизован): `F12` → **Application** → **Cookies** → `https://osu.ppy.sh` → скопировать значение `osu_session`. Cookie хранится локально в `%APPDATA%\dev.vibecoddd.aura` и используется только для запросов к osu.ppy.sh. Сообщения можно отправлять прямо из острова (`Enter` — отправить, `Shift+Enter` — перенос строки, `/me ...` — действие); клик по нику/аватарке открывает профиль игрока в панели (там же кнопка **«Написать»**, чтобы сразу открыть личку с этим игроком; в своём профиле её нет), а ссылки на карты (`osu.ppy.sh/beatmapsets/...`, `/b/...`) открывают страницу карты с лидербордом.
-- Панель закрывается кликом в любом пустом месте вне острова, крестиком или **Esc**. Размер панели настраивается в редакторе.
+### osu! search, profiles, maps and chat (in the island)
+The search panel opens from the island with one click or from song select:
+- **Search:** beatmaps, players, leaderboards and profiles via osu! API v2 (OAuth authorization with your own OAuth application keys): star rating, mods, status, BPM, length, score preview. Press **Download** on a map card — `.osz` is downloaded and imported into osu! automatically.
+- **Maps:** map page with beatmaps/difficulties, scores for each difficulty, full leaderboard, cover/preview, direct `.osz` download, owner link.
+- **Profiles:** recent plays, best plays, ranks, PP, accuracy, level, country, supporter, SS/S/A grades (including silver) and top-5 scores.
+- **Leaderboards:** global / performance / score rankings.
+- **Chat:** sends messages in the browser session (cookie `osu_session` pasted from osu.ppy.sh, stored locally in `%APPDATA%\dev.vibecoddd.aura\chat.dat`, used only for osu.ppy.sh requests). `Enter` sends, `Shift+Enter` inserts a newline, `/me ...` emote; links to profiles (`osu.ppy.sh/users/...`) open the profile view, beatmap links open the in-island map page; the “Message” button starts a PM thread.
+- The search panel closes with `Esc`.
 
 <p align="center">
-  <img src="assets/readme/search.png" width="100%" alt="Поиск карт" />
-  <br/><sub>Поиск карт: фильтры, сложности со звёздами и скачивание <code>.osz</code> в один клик</sub>
+  <img src="assets/readme/search.png" width="100%" alt="Beatmap search panel" />
+  <br/><sub>Search panel: beatmap/player filters and one-click <code>.osz</code> download</sub>
 </p>
 
 <table>
 <tr>
-<td width="50%"><img src="assets/readme/mappage.png" alt="Страница карты с лидербордом" /></td>
-<td width="50%"><img src="assets/readme/profile.png" alt="Профиль игрока" /></td>
+<td width="50%"><img src="assets/readme/mappage.png" alt="Beatmap page and leaderboard" /></td>
+<td width="50%"><img src="assets/readme/profile.png" alt="Player profile" /></td>
 </tr>
 <tr>
-<td align="center"><sub>Страница карты: описание, сложности и лидерборд</sub></td>
-<td align="center"><sub>Профиль игрока: ранг, статистика и топ-скоры</sub></td>
+<td align="center"><sub>Beatmap page: difficulties, ratings and leaderboard</sub></td>
+<td align="center"><sub>Player profile: rank, stats and top plays</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="assets/readme/ranking.png" alt="Рейтинг игроков" /></td>
-<td width="50%"><img src="assets/readme/light.png" alt="Виджеты на фоне светлой карты" /></td>
+<td width="50%"><img src="assets/readme/ranking.png" alt="Global leaderboard" /></td>
+<td width="50%"><img src="assets/readme/light.png" alt="Light color palette" /></td>
 </tr>
 <tr>
-<td align="center"><sub>Рейтинг игроков: Performance / Score, фильтр по стране</sub></td>
-<td align="center"><sub>Светлые обложки: карточки автоматически затемняются</sub></td>
+<td align="center"><sub>Leaderboards: Performance / Score filters</sub></td>
+<td align="center"><sub>Light theme: palette adapts to the map background</sub></td>
 </tr>
 </table>
 
-### Лаунчер в стиле оверлея
-При запуске Aura открывается окно-лаунчер, оформленное в том же стиле, что и Dynamic Island: статус osu! (запущен / подключён / демо), текущая карта и live-статистика, большая кнопка **«Запустить osu!»** (ищет `osu!.exe` через реестр, `OSU_DIR` или стандартные пути; если игра уже открыта — переключает на её окно), кнопка **«Показать оверлей»** (сворачивает лаунчер в трей и показывает оверлей прямо поверх рабочего стола), быстрые действия **«Редактор виджетов»**, **«Поиск карт»**, **«Демо-режим»** и **«Discord Rich Presence»**, а также удержание острова и язык интерфейса. Закрытие лаунчера прячет его в трей — Aura продолжает работать; вернуть окно можно кликом по иконке в трее или пунктом «Открыть лаунчер».
-
 ### Discord Rich Presence
-- Aura выводит собственную активность в Discord: что играет в osu! (`Артист — Название [сложность]`, `97.42% · 523x · 214pp`), полосу прогресса карты, а также состояние song select, экрана результата и главного меню.
-- **Большая картинка активности и мини-иконка (small image) — логотип Aura**: обе подставляются автоматически, ничего загружать в Discord не нужно.
-- **«Убрать активность osu!»** — Aura записывает `DiscordRichPresence = 0` в конфиг osu! (когда игра закрыта, применяется после выхода osu!), чтобы в Discord осталась только её активность; при выключении возвращает прежнее значение.
-- По умолчанию используется Application ID `1584567020026859583`, свой можно указать в настройках.
+- Shows current activity: map (`Artist - Title [Difficulty]`, `97.42% · 523x · 214pp`), elapsed map time, and song-select / results states with the current map cover.
+- **Large and small activity images use the Aura logo / current state.**
+- **Suppress osu! Rich Presence:** Aura writes `DiscordRichPresence = 0` into osu!'s config (with backup, restored when Aura exits) so only Aura's presence is shown, and restores it when disabled.
+- Default Application ID `1584567020026859583`; you can set your own in Settings.
 
-### Редактор и настройки
-- **Ctrl+Alt+O** (или меню в трее) — режим редактора: карточки можно двигать и растягивать; **Alt** — магнитная привязка к краям/центру экрана и другим виджетам с направляющими; **Shift** — движение только по одной (доминирующей) оси; **Alt+Shift** — привязка по свободной оси.
-- **Библиотека** — включение/выключение виджетов.
-- **Профили** — сохранённые раскладки под разные задачи (создать из текущей, применить, переименовать, перезаписать, удалить).
-- **Настройки** — удержание острова, размер панели поиска, Discord RP и Discord ID, язык интерфейса (**Русский / English**), профиль osu! (UID/ник), проверка обновлений.
+### Layout editor & profiles
+- **Ctrl+Alt+O** (or tray → Edit layout): drag widgets, resize them with the handle, snap to grid. Hold **Alt** for a guide line while moving; **Shift** to snap only a horizontal line; **Alt+Shift** to snap a vertical line.
+- **Profiles** save widget positions/sizes/visibility for different tasks (play, stream, replays).
+- The layout and profiles are stored in `%APPDATA%\dev.vibecoddd.aura\layout.json` (with a mirror in WebView localStorage), so updates do not reset widget positions.
 
-### Автообновление
-Aura сама проверяет [последний релиз](../../releases/latest) этого репозитория при запуске и раз в 6 часов. Если вышла новая версия — скачивает `osu-aura-overlay.exe` (с проверкой размера и SHA-256), заменяет себя и перезапускается. Вручную: **Редактор → Настройки → Проверить обновления**.
-
----
-
-## Установка
-
-1. Скачайте **`osu-aura-setup.exe`** со страницы [Releases](../../releases/latest) и запустите (установка для текущего пользователя, права администратора не нужны).
-2. Запустите osu! и Aura. Оверлей появится поверх игры в верхней части экрана.
-3. Для поиска карт и профилей нужен доступ к osu! API v2:
-   - при первом открытии панели поиска Aura попросит **Client ID** и **Client Secret** OAuth-приложения osu!;
-   - создайте приложение на [osu.ppy.sh → Account → OAuth Applications](https://osu.ppy.sh/home/account/edit) с Redirect URI `http://127.0.0.1:17372/callback`, вставьте ключи — Aura сама откроет страницу авторизации в вашем браузере;
-   - ключи и токены хранятся локально в `%APPDATA%\dev.vibecoddd.aura\oauth.json` и никуда не отправляются.
-4. Откройте меню **«Редактор → Настройки»** (`Ctrl+Alt+O`), чтобы при желании изменить язык, размеры острова/панели или параметры Discord.
-
-Портативный вариант: `osu-aura-overlay.exe` из релиза можно запускать без установки; автообновление работает и для него.
-
-**Требования:** Windows 10/11 x64, установленный osu! stable (ищется через реестр, `OSU_DIR` или стандартные пути, например `H:\osu!`).
+### Auto-update
+Aura checks GitHub Releases at startup (and on demand from Launcher → Settings → Check for updates). If a newer version exists, it downloads the portable `.exe`, verifies SHA-256, replaces itself and restarts. You can also download `osu-aura-overlay.exe` manually (with the matching SHA-256) for a portable run.
 
 ---
 
-## Управление
+## Installation
 
-| Действие | Как |
+1. Download **`osu-aura-setup.exe`** from [Releases](../../releases/latest) and run it (per-user install, no admin required).
+2. Launch osu! and then Aura. The overlay attaches to osu! automatically (process search by `osu!.exe`, `OSU_DIR` env or the standard install path).
+3. For osu! API features (search/profiles/leaderboards/chat/map download), enter your OAuth application keys when the search panel asks:
+   - create an OAuth application at [osu.ppy.sh → Account → OAuth Applications](https://osu.ppy.sh/home/account/edit) with Redirect URI `http://127.0.0.1:17372/callback`;
+   - paste **Client ID** and **Client Secret** into Aura — it performs the OAuth flow in a local server and saves tokens to `%APPDATA%\dev.vibecoddd.aura\oauth.json` (stored only locally).
+4. Open **Launcher → Settings** (`Ctrl+Alt+O`) to choose layout, language (Russian / English), Discord RP and osu! player profile.
+
+**Requirements:** Windows 10/11 x64, osu! stable installed (auto-detected via registry, `OSU_DIR` or default paths, fallback `H:\osu!`).
+
+---
+
+## Controls
+
+| Action | How |
 | --- | --- |
-| Раскрыть остров | Навести и удерживать ЛКМ (по умолчанию 0.7 с) |
-| Настройки / редактирование | `Ctrl+Alt+O` или трей → Edit layout |
-| Выйти из редактора | `Esc` / «Готово» |
-| Магниты при перетаскивании | Зажать `Alt` |
-| Движение по одной оси | Зажать `Shift` |
-| Закрыть панель поиска | Клик вне острова, крестик или `Esc` |
-| Скрыть/показать оверлей | Автоматически по активному окну osu! |
+| Toggle layout editor | `Ctrl+Alt+O` or tray → Edit layout |
+| Close editor / search | `Esc` |
+| Snap while moving | Hold `Alt` |
+| Snap only to horizontal guide | Hold `Shift` |
+| Snap only to vertical guide | Hold `Alt+Shift` |
+| Open search | Click the island or press the search button |
+| Analyzer timeline | Drag/click track, `←/→` step notes, `Space` play/pause, `Home/End` |
+| Load any replay | Analyzer → “Load replay” → pick `.osr` |
 
 ---
 
-## Сборка из исходников
+## Build from source
 
-Нужны Node.js 20+, Rust (stable, MSVC toolchain) и Windows Build Tools.
+Needs Node.js 20+, Rust (stable, MSVC toolchain) and Windows Build Tools.
 
 ```bat
 npm install
 npm run tauri build
 ```
 
-Готовый exe: `src-tauri\target\release\osu-aura-overlay.exe`, установщик — в `src-tauri\target\release\bundle\nsis\`.
+Portable exe: `src-tauri\target\release\osu-aura-overlay.exe`; installer: `src-tauri\target\release\bundle\nsis\`.
 
-Структура проекта:
-
-- `src-tauri/src/osu/` — чтение памяти osu!.exe (AOB-сигнатуры, `Ruleset`, `Beatmap`, gameplay, results);
-- `src-tauri/src/pp_engine.rs` — `rosu-pp`: сложность, live/FC PP, PP за скор;
-- `src-tauri/src/theme.rs` — обложка, палитра и медиа карты;
-- `src-tauri/src/osu_api.rs` — OAuth 2.0, osu! API v2 (поиск карт и игроков, профили, лидерборды, скачивание `.osz`), чат с сайта osu! по cookie `osu_session` из браузера;
-- `src-tauri/src/discord.rs` — Discord Rich Presence через локальный IPC;
-- `src-tauri/src/updater.rs` — автообновление с GitHub Releases;
-- `src-tauri/src/input.rs`, `hub.rs`, `lib.rs` — глобальный опрос курсора и жест удержания, цикл состояния, команды;
-- `src/` — React + TypeScript + Vite интерфейс (Dynamic Island, 9 виджетов, редактор, профили, поиск, i18n RU/EN).
-
----
-
-## English (short)
-
-**osu! Aura** is a Dynamic Island–style overlay for osu!standard (osu! stable) for Windows: live PP / accuracy / combo widgets, real audio visualizer, built-in beatmap search with one-click `.osz` download & auto-import, player search, profiles, leaderboards, in-island beatmap page, Discord Rich Presence (the Aura logo is the activity image and the current beatmap cover is the mini-icon), layout profiles, Alt/Shift snapping, RU/EN interface and auto-update from this repository's releases.
-
-Download `osu-aura-setup.exe` from [Releases](../../releases/latest), run osu! and Aura, then enter your osu! OAuth application keys (Redirect URI `http://127.0.0.1:17372/callback`) when the search panel asks for them. Keys are stored locally in `%APPDATA%\dev.vibecoddd.aura\oauth.json`.
+Project layout:
+- `src-tauri/src/osu/` — osu!.exe memory reader (AOB signatures, `Ruleset`, `Beatmap`, gameplay, results);
+- `src-tauri/src/pp_engine.rs` — `rosu-pp`: star rating, live/FC PP, map PP;
+- `src-tauri/src/theme.rs` — palette and background/audio extraction;
+- `src-tauri/src/osu_api.rs` — OAuth 2.0, osu! API v2 (search, profiles, leaderboards, `.osz` download) and island chat via `osu_session`;
+- `src-tauri/src/analyzer/` — Analyzer core: beatmap parser/stable windows, legacy replay decoder, live session, statistics, history, tablet detect, traits-related data;
+- `src-tauri/src/discord.rs` — Discord Rich Presence over IPC;
+- `src-tauri/src/updater.rs` — auto-update from GitHub Releases;
+- `src-tauri/src/input.rs`, `hub.rs`, `lib.rs` — overlay state loop, memory reading, windows, tray;
+- `src/` — React + TypeScript + Vite frontend (Dynamic Island, widgets, editor, profiles, search, chat, i18n RU/EN, Analyzer / timeline / traits).
 
 ---
 
-<p align="center"><sub>Сделано с ♥ для osu!standard · <a href="../../releases/latest">Releases</a> · <a href="../../issues">Issues</a></sub></p>
+<p align="center">
+  <a href="README.ru.md">Русский</a> ·
+  <a href="README.zh-CN.md">简体中文</a> ·
+  <a href="README.ja.md">日本語</a> ·
+  <a href="README.ko.md">한국어</a> ·
+  <a href="README.es.md">Español</a>
+</p>
+
+<p align="center"><sub>Not affiliated with osu! / ppy. Built for osu!standard · <a href="../../releases/latest">Releases</a> · <a href="../../issues">Issues</a></sub></p>
