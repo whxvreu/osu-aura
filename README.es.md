@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/hero.png" alt="osu! Aura — overlay estilo Dynamic Island para osu!standard" width="100%" />
+  <img src="assets/readme/es/hero.png" alt="osu! Aura — overlay estilo Dynamic Island para osu!standard" width="100%" />
 </p>
 
 <p align="center">
@@ -34,7 +34,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/gameplay.png" width="100%" alt="osu! Aura durante la partida" />
+  <img src="assets/readme/es/gameplay.png" width="100%" alt="osu! Aura durante la partida" />
   <br/><sub>En partida: la isla se expande y muestra precisión, combo, PP en vivo, puntuación y estadísticas de golpes.</sub>
 </p>
 
@@ -43,7 +43,7 @@
 ## Funciones
 
 <p align="center">
-  <img src="assets/readme/features.png" width="100%" alt="Funciones de osu! Aura" />
+  <img src="assets/readme/es/features.png" width="100%" alt="Funciones de osu! Aura" />
 </p>
 
 ### Dynamic Island
@@ -88,22 +88,22 @@ El panel de búsqueda se abre desde la isla o desde la selección de canciones:
 - El panel se cierra con `Esc`.
 
 <p align="center">
-  <img src="assets/readme/search.png" width="100%" alt="Panel de búsqueda de mapas" />
+  <img src="assets/readme/es/search.png" width="100%" alt="Panel de búsqueda de mapas" />
   <br/><sub>Panel de búsqueda: filtros de mapas/jugadores y descarga <code>.osz</code> en un clic</sub>
 </p>
 
 <table>
 <tr>
-<td width="50%"><img src="assets/readme/mappage.png" alt="Página del mapa y ranking" /></td>
-<td width="50%"><img src="assets/readme/profile.png" alt="Perfil del jugador" /></td>
+<td width="50%"><img src="assets/readme/es/mappage.png" alt="Página del mapa y ranking" /></td>
+<td width="50%"><img src="assets/readme/es/profile.png" alt="Perfil del jugador" /></td>
 </tr>
 <tr>
 <td align="center"><sub>Página del mapa: dificultades, valoración y ranking</sub></td>
 <td align="center"><sub>Perfil del jugador: rango, estadísticas y mejores jugadas</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="assets/readme/ranking.png" alt="Ranking global" /></td>
-<td width="50%"><img src="assets/readme/light.png" alt="Paleta clara" /></td>
+<td width="50%"><img src="assets/readme/es/ranking.png" alt="Ranking global" /></td>
+<td width="50%"><img src="assets/readme/es/light.png" alt="Paleta clara" /></td>
 </tr>
 <tr>
 <td align="center"><sub>Rankings: filtros Performance / Score</sub></td>

@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/hero.png" alt="osu! Aura — Dynamic Island overlay for osu!standard" width="100%" />
+  <img src="assets/readme/en/hero.png" alt="osu! Aura — Dynamic Island overlay for osu!standard" width="100%" />
 </p>
 
 <p align="center">
@@ -34,7 +34,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/gameplay.png" width="100%" alt="osu! Aura during gameplay" />
+  <img src="assets/readme/en/gameplay.png" width="100%" alt="osu! Aura during gameplay" />
   <br/><sub>Live gameplay: compact island expanded with accuracy, combo, live PP, score and hit stats.</sub>
 </p>
 
@@ -43,7 +43,7 @@
 ## Features
 
 <p align="center">
-  <img src="assets/readme/features.png" width="100%" alt="osu! Aura features" />
+  <img src="assets/readme/en/features.png" width="100%" alt="osu! Aura features" />
 </p>
 
 ### Dynamic Island
@@ -88,22 +88,22 @@ The search panel opens from the island with one click or from song select:
 - The search panel closes with `Esc`.
 
 <p align="center">
-  <img src="assets/readme/search.png" width="100%" alt="Beatmap search panel" />
+  <img src="assets/readme/en/search.png" width="100%" alt="Beatmap search panel" />
   <br/><sub>Search panel: beatmap/player filters and one-click <code>.osz</code> download</sub>
 </p>
 
 <table>
 <tr>
-<td width="50%"><img src="assets/readme/mappage.png" alt="Beatmap page and leaderboard" /></td>
-<td width="50%"><img src="assets/readme/profile.png" alt="Player profile" /></td>
+<td width="50%"><img src="assets/readme/en/mappage.png" alt="Beatmap page and leaderboard" /></td>
+<td width="50%"><img src="assets/readme/en/profile.png" alt="Player profile" /></td>
 </tr>
 <tr>
 <td align="center"><sub>Beatmap page: difficulties, ratings and leaderboard</sub></td>
 <td align="center"><sub>Player profile: rank, stats and top plays</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="assets/readme/ranking.png" alt="Global leaderboard" /></td>
-<td width="50%"><img src="assets/readme/light.png" alt="Light color palette" /></td>
+<td width="50%"><img src="assets/readme/en/ranking.png" alt="Global leaderboard" /></td>
+<td width="50%"><img src="assets/readme/en/light.png" alt="Light color palette" /></td>
 </tr>
 <tr>
 <td align="center"><sub>Leaderboards: Performance / Score filters</sub></td>

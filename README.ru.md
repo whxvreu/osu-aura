@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/hero.png" alt="osu! Aura — Dynamic Island-оверлей для osu!standard" width="100%" />
+  <img src="assets/readme/ru/hero.png" alt="osu! Aura — Dynamic Island-оверлей для osu!standard" width="100%" />
 </p>
 
 <p align="center">
@@ -34,7 +34,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/gameplay.png" width="100%" alt="osu! Aura во время игры" />
+  <img src="assets/readme/ru/gameplay.png" width="100%" alt="osu! Aura во время игры" />
   <br/><sub>Во время игры: остров раскрывается и показывает точность, комбо, live PP, счёт и статистику попаданий.</sub>
 </p>
 
@@ -43,7 +43,7 @@
 ## Возможности
 
 <p align="center">
-  <img src="assets/readme/features.png" width="100%" alt="Возможности osu! Aura" />
+  <img src="assets/readme/ru/features.png" width="100%" alt="Возможности osu! Aura" />
 </p>
 
 ### Dynamic Island
@@ -88,22 +88,22 @@
 - Панель поиска закрывается по `Esc`.
 
 <p align="center">
-  <img src="assets/readme/search.png" width="100%" alt="Панель поиска карт" />
+  <img src="assets/readme/ru/search.png" width="100%" alt="Панель поиска карт" />
   <br/><sub>Панель поиска: фильтры карт/игроков и скачивание <code>.osz</code> в один клик</sub>
 </p>
 
 <table>
 <tr>
-<td width="50%"><img src="assets/readme/mappage.png" alt="Страница карты и лидерборд" /></td>
-<td width="50%"><img src="assets/readme/profile.png" alt="Профиль игрока" /></td>
+<td width="50%"><img src="assets/readme/ru/mappage.png" alt="Страница карты и лидерборд" /></td>
+<td width="50%"><img src="assets/readme/ru/profile.png" alt="Профиль игрока" /></td>
 </tr>
 <tr>
 <td align="center"><sub>Страница карты: сложности, рейтинг и лидерборд</sub></td>
 <td align="center"><sub>Профиль игрока: ранг, статистика и топ-скоры</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="assets/readme/ranking.png" alt="Глобальный лидерборд" /></td>
-<td width="50%"><img src="assets/readme/light.png" alt="Светлая палитра" /></td>
+<td width="50%"><img src="assets/readme/ru/ranking.png" alt="Глобальный лидерборд" /></td>
+<td width="50%"><img src="assets/readme/ru/light.png" alt="Светлая палитра" /></td>
 </tr>
 <tr>
 <td align="center"><sub>Лидерборды: фильтры Performance / Score</sub></td>

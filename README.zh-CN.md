@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/hero.png" alt="osu! Aura — osu!standard 灵动岛覆盖层" width="100%" />
+  <img src="assets/readme/zh/hero.png" alt="osu! Aura — osu!standard 灵动岛覆盖层" width="100%" />
 </p>
 
 <p align="center">
@@ -34,7 +34,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/gameplay.png" width="100%" alt="游戏中的 osu! Aura" />
+  <img src="assets/readme/zh/gameplay.png" width="100%" alt="游戏中的 osu! Aura" />
   <br/><sub>游戏进行时：灵动岛展开，显示准确率、连击、实时 PP、分数和命中统计。</sub>
 </p>
 
@@ -43,7 +43,7 @@
 ## 功能
 
 <p align="center">
-  <img src="assets/readme/features.png" width="100%" alt="osu! Aura 功能" />
+  <img src="assets/readme/zh/features.png" width="100%" alt="osu! Aura 功能" />
 </p>
 
 ### 灵动岛
@@ -88,22 +88,22 @@
 - 按 `Esc` 关闭搜索面板。
 
 <p align="center">
-  <img src="assets/readme/search.png" width="100%" alt="谱面搜索面板" />
+  <img src="assets/readme/zh/search.png" width="100%" alt="谱面搜索面板" />
   <br/><sub>搜索面板：谱面/玩家筛选与一键下载 <code>.osz</code></sub>
 </p>
 
 <table>
 <tr>
-<td width="50%"><img src="assets/readme/mappage.png" alt="谱面页面与排行榜" /></td>
-<td width="50%"><img src="assets/readme/profile.png" alt="玩家资料" /></td>
+<td width="50%"><img src="assets/readme/zh/mappage.png" alt="谱面页面与排行榜" /></td>
+<td width="50%"><img src="assets/readme/zh/profile.png" alt="玩家资料" /></td>
 </tr>
 <tr>
 <td align="center"><sub>谱面页面：难度、评分与排行榜</sub></td>
 <td align="center"><sub>玩家资料：排名、统计与最佳成绩</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="assets/readme/ranking.png" alt="全球排行榜" /></td>
-<td width="50%"><img src="assets/readme/light.png" alt="浅色配色" /></td>
+<td width="50%"><img src="assets/readme/zh/ranking.png" alt="全球排行榜" /></td>
+<td width="50%"><img src="assets/readme/zh/light.png" alt="浅色配色" /></td>
 </tr>
 <tr>
 <td align="center"><sub>排行榜：Performance / Score 筛选</sub></td>

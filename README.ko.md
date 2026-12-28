@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/hero.png" alt="osu! Aura — osu!standard용 Dynamic Island 오버레이" width="100%" />
+  <img src="assets/readme/ko/hero.png" alt="osu! Aura — osu!standard용 Dynamic Island 오버레이" width="100%" />
 </p>
 
 <p align="center">
@@ -34,7 +34,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/gameplay.png" width="100%" alt="플레이 중인 osu! Aura" />
+  <img src="assets/readme/ko/gameplay.png" width="100%" alt="플레이 중인 osu! Aura" />
   <br/><sub>플레이 중: 아일랜드가 확장되어 정확도, 콤보, 실시간 PP, 점수, 히트 통계를 표시합니다.</sub>
 </p>
 
@@ -43,7 +43,7 @@
 ## 기능
 
 <p align="center">
-  <img src="assets/readme/features.png" width="100%" alt="osu! Aura 기능" />
+  <img src="assets/readme/ko/features.png" width="100%" alt="osu! Aura 기능" />
 </p>
 
 ### Dynamic Island
@@ -88,22 +88,22 @@
 - `Esc`로 검색 패널을 닫습니다.
 
 <p align="center">
-  <img src="assets/readme/search.png" width="100%" alt="비트맵 검색 패널" />
+  <img src="assets/readme/ko/search.png" width="100%" alt="비트맵 검색 패널" />
   <br/><sub>검색 패널: 비트맵/플레이어 필터와 원클릭 <code>.osz</code> 다운로드</sub>
 </p>
 
 <table>
 <tr>
-<td width="50%"><img src="assets/readme/mappage.png" alt="비트맵 페이지와 리더보드" /></td>
-<td width="50%"><img src="assets/readme/profile.png" alt="플레이어 프로필" /></td>
+<td width="50%"><img src="assets/readme/ko/mappage.png" alt="비트맵 페이지와 리더보드" /></td>
+<td width="50%"><img src="assets/readme/ko/profile.png" alt="플레이어 프로필" /></td>
 </tr>
 <tr>
 <td align="center"><sub>비트맵 페이지: 난이도, 평가, 리더보드</sub></td>
 <td align="center"><sub>플레이어 프로필: 랭크, 통계, 최고 기록</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="assets/readme/ranking.png" alt="글로벌 리더보드" /></td>
-<td width="50%"><img src="assets/readme/light.png" alt="라이트 팔레트" /></td>
+<td width="50%"><img src="assets/readme/ko/ranking.png" alt="글로벌 리더보드" /></td>
+<td width="50%"><img src="assets/readme/ko/light.png" alt="라이트 팔레트" /></td>
 </tr>
 <tr>
 <td align="center"><sub>리더보드: Performance / Score 필터</sub></td>

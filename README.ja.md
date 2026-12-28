@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/hero.png" alt="osu! Aura — osu!standard 用 Dynamic Island オーバーレイ" width="100%" />
+  <img src="assets/readme/ja/hero.png" alt="osu! Aura — osu!standard 用 Dynamic Island オーバーレイ" width="100%" />
 </p>
 
 <p align="center">
@@ -34,7 +34,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/gameplay.png" width="100%" alt="プレイ中の osu! Aura" />
+  <img src="assets/readme/ja/gameplay.png" width="100%" alt="プレイ中の osu! Aura" />
   <br/><sub>プレイ中：アイランドが展開し、精度・コンボ・ライブ PP・スコア・ヒット統計を表示。</sub>
 </p>
 
@@ -43,7 +43,7 @@
 ## 機能
 
 <p align="center">
-  <img src="assets/readme/features.png" width="100%" alt="osu! Aura の機能" />
+  <img src="assets/readme/ja/features.png" width="100%" alt="osu! Aura の機能" />
 </p>
 
 ### Dynamic Island
@@ -88,22 +88,22 @@
 - `Esc` で検索パネルを閉じます。
 
 <p align="center">
-  <img src="assets/readme/search.png" width="100%" alt="譜面検索パネル" />
+  <img src="assets/readme/ja/search.png" width="100%" alt="譜面検索パネル" />
   <br/><sub>検索パネル：譜面/プレイヤーフィルターとワンクリック <code>.osz</code> ダウンロード</sub>
 </p>
 
 <table>
 <tr>
-<td width="50%"><img src="assets/readme/mappage.png" alt="譜面ページとランキング" /></td>
-<td width="50%"><img src="assets/readme/profile.png" alt="プレイヤープロフィール" /></td>
+<td width="50%"><img src="assets/readme/ja/mappage.png" alt="譜面ページとランキング" /></td>
+<td width="50%"><img src="assets/readme/ja/profile.png" alt="プレイヤープロフィール" /></td>
 </tr>
 <tr>
 <td align="center"><sub>譜面ページ：難易度、評価、ランキング</sub></td>
 <td align="center"><sub>プレイヤープロフィール：ランク、統計、トッププレイ</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="assets/readme/ranking.png" alt="グローバルランキング" /></td>
-<td width="50%"><img src="assets/readme/light.png" alt="ライトカラーパレット" /></td>
+<td width="50%"><img src="assets/readme/ja/ranking.png" alt="グローバルランキング" /></td>
+<td width="50%"><img src="assets/readme/ja/light.png" alt="ライトカラーパレット" /></td>
 </tr>
 <tr>
 <td align="center"><sub>ランキング：Performance / Score フィルター</sub></td>
