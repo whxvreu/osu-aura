@@ -17,10 +17,12 @@ import type {
   AnalyzerNote,
   AnalyzerReport,
   AnalyzerSummary,
+  ClickEvent,
   CursorPoint,
   DetectResult,
 } from "../types";
 const EMPTY_CURSOR_TRACK: CursorPoint[] = [];
+const EMPTY_CLICKS: ClickEvent[] = [];
 import { AnalyzerTimeline } from "./AnalyzerTimeline";
 import { AnalyzerViz } from "./AnalyzerViz";
 
@@ -934,6 +936,8 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
                 activeIndex={activeNoteIndex}
                 timeMs={playTime}
                 cursorTrack={report.cursorTrack ?? EMPTY_CURSOR_TRACK}
+                clicks={report.clicks ?? EMPTY_CLICKS}
+                clicksSource={report.clicksSource ?? ""}
               />
             ) : (
               <div className="an-empty">{T.noNotes}</div>

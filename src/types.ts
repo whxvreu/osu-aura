@@ -86,6 +86,14 @@ export interface CursorPoint {
   y: number;
 }
 
+export interface ClickEvent {
+  t: number;
+  x: number;
+  y: number;
+  key: number;
+  down: boolean;
+}
+
 export interface AnalyzerNote {
   index: number;
   timeMs: number;
@@ -199,6 +207,8 @@ export interface AnalyzerReport {
   notesTotal?: number | null;
   notesArchived?: number | null;
   cursorTrack?: CursorPoint[] | null;
+  clicks?: ClickEvent[] | null;
+  clicksSource?: string;
 }
 
 export interface DetectProbe {

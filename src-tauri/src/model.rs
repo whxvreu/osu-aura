@@ -300,6 +300,18 @@ pub struct CursorPoint {
     pub y: f32,
 }
 
+/// Key press/release event on the map-time axis. `key` is a bit mask:
+/// 1/2/4/8 correspond to the lower four replay key bits (K1/K2/K3/K4).
+#[derive(Clone, Copy, Serialize, Deserialize, Default, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ClickEvent {
+    pub t: f64,
+    pub x: f32,
+    pub y: f32,
+    pub key: u32,
+    pub down: bool,
+}
+
 #[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AnalyzerReport {
@@ -317,6 +329,13 @@ pub struct AnalyzerReport {
     /// persist the cursor track).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cursor_track: Vec<CursorPoint>,
+    /// Click/key transitions for playfield click visualization.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clicks: Vec<ClickEvent>,
+    /// "replay_frames" (real key transitions from replay frames) or
+    /// "live_hits" (derived press pulses from live hit timings); empty = none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub clicks_source: String,
 }
 
 #[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]

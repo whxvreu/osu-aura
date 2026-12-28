@@ -3,7 +3,7 @@ use super::history::{HistoryEntry, SessionRaw, MIN_NOTES_TO_ARCHIVE};
 use super::{cursor, tablet};
 use crate::hub::AppState;
 use crate::model::{
-    Analyzer, AnalyzerNote, AnalyzerQuality, AnalyzerReport, CursorPoint, DetectResult,
+    Analyzer, AnalyzerNote, AnalyzerQuality, AnalyzerReport, ClickEvent, CursorPoint, DetectResult,
     TabletAdvice, TabletAreaPrefs, ANALYZER_METRIC_VERSION,
 };
 use std::collections::HashMap;
@@ -309,6 +309,63 @@ fn peak_speed_between(from: Instant, to: Instant, rect: &cursor::ClientRect) -> 
     } else {
         None
     }
+}
+
+fn cursor_near(track: &[CursorPoint], t: f64) -> Option<(f32, f32)> {
+    if track.is_empty() {
+        return None;
+    }
+    let idx = track.partition_point(|p| p.t < t);
+    let mut best: Option<(f64, (f32, f32))> = None;
+    for i in [idx.saturating_sub(1), idx.min(track.len() - 1)] {
+        let p = track[i];
+        let dt = (p.t - t).abs();
+        if dt <= 150.0 && best.map(|b| dt < b.0).unwrap_or(true) {
+            best = Some((dt, (p.x, p.y)));
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// Live sessions do not capture raw key states; derive press pulses from hit
+/// timings (one 60 ms K1 pulse per resolved hit) and position them at the
+/// cursor track (or note centre if no cursor sample is nearby).
+fn clicks_from_notes(notes: &[AnalyzerNote], track: &[CursorPoint]) -> Vec<ClickEvent> {
+    let mut out: Vec<ClickEvent> = Vec::new();
+    for n in notes {
+        if n.verdict == "miss" {
+            continue;
+        }
+        let Some(e) = n.timing_ms else { continue };
+        if !e.is_finite() {
+            continue;
+        }
+        let t = n.time_ms + e as f64;
+        let (x, y) = cursor_near(track, t).unwrap_or((n.x, n.y));
+        out.push(ClickEvent {
+            t,
+            x,
+            y,
+            key: 1,
+            down: true,
+        });
+        out.push(ClickEvent {
+            t: t + 60.0,
+            x,
+            y,
+            key: 1,
+            down: false,
+        });
+        if out.len() >= 20_000 {
+            break;
+        }
+    }
+    out.sort_by(|a, b| {
+        a.t.partial_cmp(&b.t)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(b.down.cmp(&a.down))
+    });
+    out
 }
 
 impl AnalyzerSession {
@@ -676,12 +733,20 @@ impl AnalyzerSession {
     }
 
     pub fn report(&self, area: Option<&TabletAreaPrefs>) -> AnalyzerReport {
+        let clicks = clicks_from_notes(&self.notes, &self.cursor_track);
+        let clicks_source = if clicks.is_empty() {
+            String::new()
+        } else {
+            "live_hits".to_string()
+        };
         AnalyzerReport {
             summary: self.summary(area),
             notes: self.notes.clone(),
             notes_total: None,
             notes_archived: None,
             cursor_track: self.cursor_track.clone(),
+            clicks,
+            clicks_source,
         }
     }
 }
@@ -1009,6 +1074,8 @@ fn analyzer_report_impl(state: &AppState) -> AnalyzerReport {
             notes_total: None,
             notes_archived: None,
             cursor_track: Vec::new(),
+            clicks: Vec::new(),
+            clicks_source: String::new(),
         };
     }
     let sess = state
@@ -1081,6 +1148,8 @@ pub fn analyzer_history_get(state: State<'_, AppState>, id: u64) -> Option<Analy
         },
         notes_archived: if truncated { Some(archived) } else { None },
         cursor_track: Vec::new(),
+        clicks: Vec::new(),
+        clicks_source: String::new(),
     })
 }
 
@@ -1505,6 +1574,31 @@ mod tests {
             );
             break;
         }
+    }
+
+    #[test]
+    fn live_clicks_from_notes_emit_press_and_release() {
+        let mut hit = AnalyzerNote::default();
+        hit.verdict = "300".into();
+        hit.time_ms = 1000.0;
+        hit.timing_ms = Some(10.0);
+        hit.x = 200.0;
+        hit.y = 150.0;
+        let mut miss = AnalyzerNote::default();
+        miss.verdict = "miss".into();
+        miss.time_ms = 1200.0;
+        let track = vec![CursorPoint {
+            t: 1010.0,
+            x: 210.0,
+            y: 160.0,
+        }];
+        let clicks = clicks_from_notes(&[hit, miss], &track);
+        assert_eq!(clicks.len(), 2);
+        assert!(clicks[0].down);
+        assert!((clicks[0].t - 1010.0).abs() < 1e-6);
+        assert_eq!((clicks[0].x, clicks[0].y), (210.0, 160.0));
+        assert!(!clicks[1].down);
+        assert!((clicks[1].t - 1070.0).abs() < 1e-6);
     }
 
     #[test]

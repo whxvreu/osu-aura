@@ -5,7 +5,9 @@
 
 use super::beatmap::{self, ParsedMap};
 use super::live::summarize;
-use crate::model::{Analyzer, AnalyzerNote, AnalyzerReport, CursorPoint, TabletAreaPrefs};
+use crate::model::{
+    Analyzer, AnalyzerNote, AnalyzerReport, ClickEvent, CursorPoint, TabletAreaPrefs,
+};
 use lzma_rs::decompress::{Options, UnpackedSize};
 use std::fs;
 use std::io::{self, Cursor, Write};
@@ -676,6 +678,38 @@ struct Press {
     y: f32,
 }
 
+/// Extracts key press/release transitions from decoded replay frames (lower
+/// four key bits; K1/K2 = 1/2, K3/K4 = 4/8). Positions are clamped to the
+/// playfield; events are chronological and capped at 20k entries.
+pub fn click_events_from_frames(frames: &[Frame]) -> Vec<ClickEvent> {
+    let mut out: Vec<ClickEvent> = Vec::new();
+    let mut prev = 0u32;
+    for fr in frames {
+        let keys = fr.keys & 0x0F;
+        let changed = keys ^ prev;
+        if changed != 0 {
+            let x = fr.x.clamp(0.0, 512.0);
+            let y = fr.y.clamp(0.0, 384.0);
+            for bit in [1u32, 2, 4, 8] {
+                if changed & bit != 0 {
+                    out.push(ClickEvent {
+                        t: fr.time_ms,
+                        x,
+                        y,
+                        key: bit,
+                        down: keys & bit != 0,
+                    });
+                    if out.len() >= 20_000 {
+                        return out;
+                    }
+                }
+            }
+        }
+        prev = keys;
+    }
+    out
+}
+
 /// Builds a cursor trajectory in osu! pixels (512 x 384) on the map-time
 /// axis from decoded replay frames, dropping dummy/out-of-field samples and
 /// downsampling to at most `max_points` while keeping the last point.
@@ -977,12 +1011,20 @@ pub fn analyze_file(
     );
     let _ = hdr.max_combo;
     let cursor_track = cursor_track_from_frames(&frames, 12_000);
+    let clicks = click_events_from_frames(&frames);
+    let clicks_source = if clicks.is_empty() {
+        String::new()
+    } else {
+        "replay_frames".to_string()
+    };
     Ok(AnalyzerReport {
         summary: a,
         notes,
         notes_total: None,
         notes_archived: None,
         cursor_track,
+        clicks,
+        clicks_source,
     })
 }
 
@@ -1083,6 +1125,24 @@ mod tests {
         let frames = parse_frames(raw, 0.0);
         assert_eq!(frames.len(), 2);
         assert!((frames[1].time_ms - 10.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn click_events_track_press_and_release_transitions() {
+        let mk = |t: f64, keys: u32| Frame {
+            time_ms: t,
+            x: 200.0,
+            y: 150.0,
+            keys,
+        };
+        // key1 down, stays down, key2 down, both up.
+        let frames = [mk(0.0, 0), mk(100.0, 1), mk(116.0, 1), mk(132.0, 3), mk(200.0, 0)];
+        let clicks = click_events_from_frames(&frames);
+        assert_eq!(clicks.len(), 4);
+        assert!(clicks[0].down && clicks[0].key == 1 && (clicks[0].t - 100.0).abs() < 1e-6);
+        assert!(clicks[1].down && clicks[1].key == 2 && (clicks[1].t - 132.0).abs() < 1e-6);
+        assert!(!clicks[2].down && clicks[2].key == 1 && (clicks[2].t - 200.0).abs() < 1e-6);
+        assert!(!clicks[3].down && clicks[3].key == 2 && (clicks[3].t - 200.0).abs() < 1e-6);
     }
 
     #[test]

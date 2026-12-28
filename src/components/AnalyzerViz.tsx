@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { signed } from "../analyzerText";
 import { dict, type Lang } from "../i18n";
-import type { AnalyzerNote, AnalyzerSummary, CursorPoint } from "../types";
+import type { AnalyzerNote, AnalyzerSummary, ClickEvent, CursorPoint } from "../types";
 
 const RU = {
   timingTitle: "Тайминг по нотам",
@@ -49,6 +49,9 @@ const RU = {
   legendNote: "нота",
   legendApproach: "окружность подхода",
   legendCursor: "курсор",
+  clicksReplay: "клики: клавиши из кадров реплея",
+  clicksLive: "клики: по моментам попаданий (live, приближённо)",
+  clicksNone: "клики: нет данных для этой сессии",
 };
 
 const EN: typeof RU = {
@@ -97,6 +100,9 @@ const EN: typeof RU = {
   legendNote: "note",
   legendApproach: "approach circle",
   legendCursor: "cursor",
+  clicksReplay: "clicks: keys from replay frames",
+  clicksLive: "clicks: derived from hit timings (live, approximate)",
+  clicksNone: "clicks: no data for this session",
 };
 
 function pct(v: number): string {
@@ -401,10 +407,36 @@ function polylineOf(pts: CursorPoint[]): string {
   return pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
 }
 
+function keyColor(bit: number): string {
+  if (bit === 1) return "#8ad8fb";
+  if (bit === 2) return "#ffd60a";
+  if (bit === 4) return "#ff9f0a";
+  return "#ff6b62";
+}
+
+function keyLabel(bit: number): string {
+  if (bit === 1) return "K1";
+  if (bit === 2) return "K2";
+  if (bit === 4) return "K3";
+  return "K4";
+}
+
+function keyStateAt(clicks: ClickEvent[], t: number): number {
+  let state = 0;
+  for (const c of clicks) {
+    if (c.t > t) break;
+    if (c.down) state |= c.key;
+    else state &= ~c.key;
+  }
+  return state;
+}
+
 function Playfield({
   notes,
   summary,
   cursorTrack,
+  clicks,
+  clicksSource,
   timeMs,
   activeIndex,
   lang,
@@ -412,6 +444,8 @@ function Playfield({
   notes: AnalyzerNote[];
   summary: AnalyzerSummary;
   cursorTrack: CursorPoint[];
+  clicks: ClickEvent[];
+  clicksSource: string;
   timeMs: number | null;
   activeIndex: number | null;
   lang: Lang;
@@ -458,6 +492,31 @@ function Playfield({
     if (t < appear || t > hideAt) continue;
     visible.push(n);
   }
+
+  const keyState = clicks.length > 0 ? keyStateAt(clicks, t) : 0;
+  const presentKeys = useMemo(() => {
+    let mask = 0;
+    for (const c of clicks) mask |= c.key;
+    const arr = [1, 2, 4, 8].filter((k) => (mask & k) !== 0);
+    return arr.length > 0 ? arr : [1];
+  }, [clicks]);
+  const recentClicks = useMemo(() => {
+    if (clicks.length === 0) return [] as Array<ClickEvent & { age: number }>;
+    const out: Array<ClickEvent & { age: number }> = [];
+    for (const c of clicks) {
+      if (c.t > t) break;
+      if (!c.down) continue;
+      const age = t - c.t;
+      if (age <= 450) out.push({ ...c, age });
+    }
+    return out;
+  }, [clicks, t]);
+  const clicksInfo =
+    clicksSource === "replay_frames"
+      ? T.clicksReplay
+      : clicksSource === "live_hits"
+        ? T.clicksLive
+        : T.clicksNone;
 
   return (
     <div className="an-viz__field">
@@ -585,6 +644,66 @@ function Playfield({
           );
         })}
 
+        {/* click ripples: press events from the current moment fade over 450 ms */}
+        {recentClicks.map((c, i) => {
+          const pos = cursorAt(cursorTrack, c.t) ?? { x: c.x, y: c.y };
+          const progress = Math.min(1, c.age / 450);
+          const radius = 8 + 26 * progress;
+          const color = keyColor(c.key);
+          return (
+            <g key={`${c.t}-${c.key}-${i}`} pointerEvents="none" opacity={(1 - progress) * 0.9}>
+              <circle
+                cx={pos.x}
+                cy={pos.y}
+                r={radius}
+                fill="none"
+                stroke={color}
+                strokeWidth={1.6}
+                vectorEffect="non-scaling-stroke"
+              />
+              {c.age <= 140 && (
+                <circle cx={pos.x} cy={pos.y} r={3.2} fill={color} fillOpacity={0.9} />
+              )}
+            </g>
+          );
+        })}
+
+        {/* key state HUD (top-left) */}
+        {clicks.length > 0 && (
+          <g pointerEvents="none">
+            {presentKeys.map((bit, i) => {
+              const lit = (keyState & bit) !== 0;
+              const x = 8 + i * 29;
+              const y = 8;
+              return (
+                <g key={bit}>
+                  <rect
+                    x={x}
+                    y={y}
+                    width={25}
+                    height={16}
+                    rx={4}
+                    fill={lit ? keyColor(bit) : "rgba(255,255,255,0.06)"}
+                    fillOpacity={lit ? 0.9 : 1}
+                    stroke="rgba(255,255,255,0.22)"
+                    strokeWidth={1}
+                  />
+                  <text
+                    x={x + 12.5}
+                    y={y + 11.5}
+                    textAnchor="middle"
+                    fontSize={8}
+                    fontWeight={700}
+                    fill={lit ? "#0b0d12" : "rgba(255,255,255,0.55)"}
+                  >
+                    {keyLabel(bit)}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+        )}
+
         {trail.cursor && (
           <g pointerEvents="none">
             <circle
@@ -641,6 +760,7 @@ function Playfield({
           {T.gameHint}
           {cursorTrack.length === 0 && ` ${T.noTrack}`}
         </span>
+        <span className="an-viz__field-sampled">{clicksInfo}</span>
       </div>
     </div>
   );
@@ -772,6 +892,8 @@ export function AnalyzerViz({
   activeIndex,
   timeMs = null,
   cursorTrack = [],
+  clicks = [],
+  clicksSource = "",
 }: {
   notes: AnalyzerNote[];
   summary: AnalyzerSummary;
@@ -779,6 +901,8 @@ export function AnalyzerViz({
   activeIndex?: number | null;
   timeMs?: number | null;
   cursorTrack?: CursorPoint[];
+  clicks?: ClickEvent[];
+  clicksSource?: string;
 }) {
   const T = dict(lang, RU, EN);
   const [fieldMode, setFieldMode] = useState<"game" | "aim">("game");
@@ -851,6 +975,8 @@ export function AnalyzerViz({
               notes={notes}
               summary={summary}
               cursorTrack={cursorTrack}
+              clicks={clicks}
+              clicksSource={clicksSource}
               timeMs={timeMs}
               activeIndex={activeIndex ?? null}
               lang={lang}
