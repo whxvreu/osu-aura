@@ -3,6 +3,7 @@ import { api } from "../api";
 import {
   adviceHeadline,
   adviceWhy,
+  flagLabel,
   fmtMm,
   qualityLabel,
   qualityTitle,
@@ -452,6 +453,11 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
                   {summary.metricVersion != null && (
                     <span className="an-chip">v{summary.metricVersion}</span>
                   )}
+                  {(summary.quality?.flags ?? []).map((code) => (
+                    <span key={code} className="an-chip an-chip--warn">
+                      {flagLabel(code, lang)}
+                    </span>
+                  ))}
                 </div>
               )}
               {isHistory && selectedEntry && (

@@ -123,6 +123,16 @@ pub(super) fn build_quality(
 ) -> AnalyzerQuality {
     let hits = notes.iter().filter(|n| n.verdict != "miss").count() as u32;
     let est_notes = notes.len() as u32;
+    let timed = notes
+        .iter()
+        .filter(|n| n.verdict != "miss")
+        .filter(|n| n.timing_ms.map(|v| v.is_finite()).unwrap_or(false))
+        .count();
+    let aims = notes
+        .iter()
+        .filter(|n| n.verdict != "miss")
+        .filter(|n| n.aim_r.map(|v| v.is_finite()).unwrap_or(false))
+        .count();
     let mut q = AnalyzerQuality {
         label: label.to_string(),
         clock_source: clock_source.to_string(),
@@ -134,6 +144,7 @@ pub(super) fn build_quality(
         estimated_notes: est_notes,
         estimated_hits: hits,
         estimated_misses: est_notes - hits,
+        flags: Vec::new(),
     };
     if let Some((c300, c100, c50, miss)) = official {
         let official_hits = c300 + c100 + c50;
@@ -144,6 +155,30 @@ pub(super) fn build_quality(
         q.counts_match = Some(
             official_notes == est_notes && official_hits == hits && miss == est_notes - hits,
         );
+    }
+    if label != "demo" {
+        match q.counts_match {
+            Some(false) => q.flags.push("counts_mismatch".into()),
+            None => q.flags.push("counts_unknown".into()),
+            Some(true) => {}
+        }
+        if timed == 0 {
+            q.flags.push("timing_missing".into());
+        } else if timed < super::stats::MIN_SAMPLES_OK {
+            q.flags.push("timing_insufficient".into());
+        }
+        if hits > 0 && aims == 0 {
+            q.flags.push("cursor_missing".into());
+        }
+        if clock_source == "memory_audio_time" || clock_source == "memory_play_time" {
+            q.flags.push("live_clock_unverified".into());
+        }
+        if notes_source == "live_memory" {
+            q.flags.push("live_events_unverified".into());
+        }
+        if notes_source == "replay_frames" {
+            q.flags.push("replay_frame_quantization".into());
+        }
     }
     q
 }
@@ -1432,14 +1467,25 @@ mod tests {
         let mismatch = build_quality(&[n.clone()], "estimated", "replay_frames", "replay_frames", Some((0, 0, 0, 1)));
         assert_eq!(mismatch.counts_match, Some(false));
         assert_eq!(mismatch.official_notes, Some(1));
-        let unknown = build_quality(&[n], "demo", "demo", "demo", None);
+        assert!(mismatch.flags.contains(&"counts_mismatch".to_string()));
+        assert!(mismatch.flags.contains(&"timing_missing".to_string()));
+        assert!(mismatch.flags.contains(&"cursor_missing".to_string()));
+        assert!(mismatch.flags.contains(&"replay_frame_quantization".to_string()));
+        let live = build_quality(&[n], "estimated", "memory_audio_time", "live_memory", None);
+        assert!(live.flags.contains(&"live_clock_unverified".to_string()));
+        assert!(live.flags.contains(&"live_events_unverified".to_string()));
+        assert!(live.flags.contains(&"counts_unknown".to_string()));
+        let unknown = build_quality(&[], "demo", "demo", "demo", None);
         assert_eq!(unknown.counts_match, None);
+        assert!(unknown.flags.is_empty());
     }
 
     #[test]
     fn advice_codes() {
         let none = tablet::advise(&[], None);
         assert_eq!(none.code, "no_area");
+        assert!(none.abstain);
+        assert_eq!(none.abstain_reason, "no_area");
 
         let area = TabletAreaPrefs {
             width: 85.0,
@@ -1447,7 +1493,9 @@ mod tests {
             source: "manual".into(),
         };
         let few = vec![AnalyzerNote::default(); 10];
-        assert_eq!(tablet::advise(&few, Some(&area)).code, "collecting");
+        let few_a = tablet::advise(&few, Some(&area));
+        assert_eq!(few_a.code, "collecting");
+        assert_eq!(few_a.abstain_reason, "collecting");
 
         // Clean notes with low aim error and no pressure -> keep.
         let clean: Vec<AnalyzerNote> = (0..45)
@@ -1462,15 +1510,21 @@ mod tests {
                 ..Default::default()
             })
             .collect();
-        assert_eq!(tablet::advise(&clean, Some(&area)).code, "keep");
+        let clean_a = tablet::advise(&clean, Some(&area));
+        assert_eq!(clean_a.code, "abstain");
+        assert_eq!(clean_a.abstain_reason, "no_validated_model");
+        assert_eq!(clean_a.experimental_code, "keep");
+        assert_eq!(clean_a.model, "heuristic_v1_unvalidated");
 
-        // Wide aim spread -> enlarge.
+        // Wide aim spread -> experimental class "enlarge", still abstaining.
         let mut wide = clean.clone();
         for n in &mut wide {
             n.aim_r = Some(0.95);
         }
         let a = tablet::advise(&wide, Some(&area));
-        assert_eq!(a.code, "enlarge");
+        assert_eq!(a.code, "abstain");
+        assert!(a.abstain);
+        assert_eq!(a.experimental_code, "enlarge");
         assert!(a.rec_w > 85.0 && a.delta_pct > 0.0);
     }
 }

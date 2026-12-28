@@ -28,6 +28,30 @@ export function qualityLabel(q: AnalyzerQuality | undefined, lang: Lang): string
   return base;
 }
 
+export function flagLabel(code: string, lang: Lang): string {
+  const ru = lang !== "en";
+  switch (code) {
+    case "counts_mismatch":
+      return ru ? "счётчики не совпали" : "counts mismatch";
+    case "counts_unknown":
+      return ru ? "нет офиц. счётчиков" : "no official counts";
+    case "timing_missing":
+      return ru ? "нет тайминга" : "no timing data";
+    case "timing_insufficient":
+      return ru ? "мало нот для статистики" : "few timing samples";
+    case "cursor_missing":
+      return ru ? "нет данных курсора" : "no cursor data";
+    case "live_clock_unverified":
+      return ru ? "часы live не проверены" : "live clock unverified";
+    case "live_events_unverified":
+      return ru ? "события live не проверены" : "live events unverified";
+    case "replay_frame_quantization":
+      return ru ? "тайминг ограничен кадрами ~16 мс" : "timing limited by frame cadence";
+    default:
+      return code;
+  }
+}
+
 export function qualityTitle(q: AnalyzerQuality | undefined, lang: Lang): string {
   if (!q) return "";
   const ru = lang !== "en";
@@ -37,6 +61,9 @@ export function qualityTitle(q: AnalyzerQuality | undefined, lang: Lang): string
   parts.push(`${ru ? "оценка" : "estimate"}: ${q.estimatedHits}/${q.estimatedNotes}`);
   if (q.officialNotes != null) {
     parts.push(`${ru ? "официально" : "official"}: ${q.officialHits ?? "—"}/${q.officialNotes}`);
+  }
+  if (q.flags && q.flags.length > 0) {
+    parts.push(`${ru ? "ограничения" : "limits"}: ${q.flags.map((f) => flagLabel(f, lang)).join(", ")}`);
   }
   return parts.join(" · ");
 }
@@ -55,90 +82,83 @@ export function sourceLabel(source: string, lang: Lang): string {
   }
 }
 
+function experimentalEstimate(a: TabletAdvice, lang: Lang): string {
+  const ru = lang !== "en";
+  const code = a.experimentalCode ?? "";
+  const label =
+    code === "shrink"
+      ? ru ? "уменьшение области" : "shrink the area"
+      : code === "enlarge"
+        ? ru ? "увеличение области" : "enlarge the area"
+        : code === "balanced"
+          ? ru ? "смешанный сигнал" : "mixed signal"
+          : code === "keep"
+            ? ru ? "без изменения" : "no change"
+            : "";
+  if (!label) return "";
+  if (code === "shrink" || code === "enlarge") {
+    if (a.recW > 0 && a.recH > 0) {
+      return ru
+        ? `Экспериментальная оценка (не рекомендация): ${label} на ${signed(a.deltaPct)}% → ${fmtMm(a.recW)} × ${fmtMm(a.recH)} мм.`
+        : `Experimental estimate (not a recommendation): ${label} by ${signed(a.deltaPct)}% → ${fmtMm(a.recW)} × ${fmtMm(a.recH)} mm.`;
+    }
+  }
+  return ru
+    ? `Экспериментальная оценка (не рекомендация): ${label}.`
+    : `Experimental estimate (not a recommendation): ${label}.`;
+}
+
 export function adviceHeadline(a: TabletAdvice, lang: Lang): string {
   const ru = lang !== "en";
   if (!a.haveArea || a.code === "no_area") {
-    return ru ? "Область планшета не указана" : "Tablet area is not set";
+    return ru
+      ? "Совет не выдаётся: область планшета не указана"
+      : "No advice: tablet area is not set";
   }
+  if (a.code === "collecting") {
+    return ru
+      ? `Совет не выдаётся: собрано ${a.notes}/${a.notesNeeded} нот`
+      : `No advice: ${a.notes}/${a.notesNeeded} notes collected`;
+  }
+  if (a.code === "abstain" || a.abstain) {
+    return ru
+      ? "Совет не выдаётся: модель области планшета не валидирована"
+      : "No advice: the tablet-area model is not validated";
+  }
+  // Legacy stored advice from older archives: descriptive only.
   const cur = `${fmtMm(a.areaW)} × ${fmtMm(a.areaH)} мм`;
   const curEn = `${fmtMm(a.areaW)} × ${fmtMm(a.areaH)} mm`;
-  switch (a.code) {
-    case "collecting":
-      return ru
-        ? `Собираю данные: ${a.notes}/${a.notesNeeded} нот`
-        : `Collecting data: ${a.notes}/${a.notesNeeded} notes`;
-    case "aspect":
-      return ru
-        ? `Планшет: ${cur} — приведи пропорции к 4:3`
-        : `Tablet: ${curEn} — set the aspect ratio to 4:3`;
-    case "shrink":
-      return ru
-        ? `Планшет: ${cur} → ${fmtMm(a.recW)} × ${fmtMm(a.recH)} мм (${signed(a.deltaPct)}%)`
-        : `Tablet: ${curEn} → ${fmtMm(a.recW)} × ${fmtMm(a.recH)} mm (${signed(a.deltaPct)}%)`;
-    case "enlarge":
-      return ru
-        ? `Планшет: ${cur} → ${fmtMm(a.recW)} × ${fmtMm(a.recH)} мм (${signed(a.deltaPct)}%)`
-        : `Tablet: ${curEn} → ${fmtMm(a.recW)} × ${fmtMm(a.recH)} mm (${signed(a.deltaPct)}%)`;
-    case "balanced":
-      return ru
-        ? `Планшет: ${cur} — оставить, нагрузки сбалансированы`
-        : `Tablet: ${curEn} — keep, both pressures are balanced`;
-    default:
-      return ru ? `Планшет: ${cur} — оставить как есть` : `Tablet: ${curEn} — keep as is`;
-  }
+  return ru
+    ? `Экспериментальная оценка для ${cur} (не рекомендация)`
+    : `Experimental estimate for ${curEn} (not a recommendation)`;
 }
 
 export function adviceWhy(a: TabletAdvice, lang: Lang, withNumbers = true): string {
   const ru = lang !== "en";
   const disclaimer = ru
-    ? " Эвристика (экспериментально), не доказанная причинная связь."
-    : " Heuristic (experimental), not a proven causal relationship.";
-  const nums =
-    (withNumbers
-      ? ru
-        ? ` Нагрузка скорости ${Math.round(a.speedPressure * 100)}%, точности ${Math.round(a.precisionPressure * 100)}% · поздних ${Math.round(a.lateShare * 100)}%, у края ${Math.round(a.edgeShare * 100)}%.`
-        : ` Speed pressure ${Math.round(a.speedPressure * 100)}%, precision pressure ${Math.round(a.precisionPressure * 100)}% · late ${Math.round(a.lateShare * 100)}%, edge hits ${Math.round(a.edgeShare * 100)}%.`
-      : "") + disclaimer;
-  switch (a.code) {
-    case "no_area":
-      return ru
-        ? "Введи текущую область планшета в миллиметрах или нажми «Определить автоматически» — рекомендация считается только для известной области."
-        : "Enter the current tablet area in millimetres or press “Auto-detect” — the advice needs a known area.";
-    case "collecting":
-      return ru
-        ? `Нужно минимум ${a.notesNeeded} нот с ошибками, чтобы совет не был случайным. Играй без аим-ассиста и Relax.`
-        : `At least ${a.notesNeeded} notes are needed before advising. Play without aim assist and Relax.`;
-    case "aspect":
-      return ru
-        ? "Область не соответствует пропорциям игрового поля 4:3 (512×384). Сначала выровняй пропорции, потом меняй размер."
-        : "The area does not match the 4:3 playfield (512×384). Fix the aspect ratio before changing the size.";
-    case "shrink":
-      return (
-        (ru
-          ? "Рука не успевает на длинных переходах: требуемая скорость близка к твоей максимальной. Уменьши область, чтобы рука проходила меньше миллиметров на каждый пиксель."
-          : "The hand runs out of speed on longer jumps: required speed is close to your own maximum. Shrink the area so the hand travels fewer millimetres per pixel.") +
-        nums
-      );
-    case "enlarge":
-      return (
-        (ru
-          ? "Точности не хватает: разброс курсора относительно радиуса ноты велик, есть попадания у края и перелёты. Увеличь область — движение станет точнее."
-          : "Precision is the bottleneck: cursor spread relative to the object radius is high, with edge hits and overshoots. Enlarge the area for finer control.") +
-        nums
-      );
-    case "balanced":
-      return (
-        (ru
-          ? "И скорость, и точность одновременно под давлением — менять область вслепую не стоит. Проблема может быть в паттернах или тренировке."
-          : "Both speed and precision are under pressure — changing the area blindly is not advised. The issue may be the patterns rather than the area.") +
-        nums
-      );
-    default:
-      return (
-        (ru
-          ? "Запас и по скорости, и по точности достаточный — текущая область подходит."
-          : "There is headroom in both speed and precision — the current area works.") +
-        nums
-      );
+    ? " Связь «область → точность/скорость» не проверена на пилоте, причинный вывод не делается."
+    : " The area → precision/speed relation has not been validated in a pilot; no causal claim is made.";
+  const nums = withNumbers
+    ? ru
+      ? ` Индексы (эксперим., не валидированы): скорость ${Math.round(a.speedPressure * 100)}%, точность ${Math.round(a.precisionPressure * 100)}% · поздних ${Math.round(a.lateShare * 100)}%, у края ${Math.round(a.edgeShare * 100)}%.`
+      : ` Experimental (unvalidated) indices: speed ${Math.round(a.speedPressure * 100)}%, precision ${Math.round(a.precisionPressure * 100)}% · late ${Math.round(a.lateShare * 100)}%, edge hits ${Math.round(a.edgeShare * 100)}%.`
+    : "";
+  if (a.code === "no_area" || !a.haveArea) {
+    return ru
+      ? "Укажи текущую область планшета в миллиметрах или нажми «Определить автоматически» — без неё расчёт не выполняется."
+      : "Enter the current tablet area in millimetres or press “Auto-detect” — no estimate is computed without it.";
   }
+  if (a.code === "collecting") {
+    return (
+      (ru
+        ? `Для экспериментальных индексов нужно минимум ${a.notesNeeded} нот; сейчас ${a.notes}.`
+        : `At least ${a.notesNeeded} notes are needed for experimental indices; currently ${a.notes}.`) +
+      disclaimer
+    );
+  }
+  const est = experimentalEstimate(a, lang);
+  const prefix = ru
+    ? "Модель «область → точность/скорость» не валидирована, поэтому рекомендация не выдаётся."
+    : "The area → precision/speed model is not validated, so no recommendation is issued.";
+  return prefix + (est ? " " + est : "") + nums + disclaimer;
 }

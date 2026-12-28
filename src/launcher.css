@@ -1735,6 +1735,11 @@
   white-space: nowrap;
 }
 
+.an-chip--warn {
+  background: rgba(255, 190, 90, 0.16);
+  color: rgba(255, 205, 120, 0.95);
+}
+
 .an-replaymeta__file {
   margin-top: 6px;
   font-size: 9.5px;

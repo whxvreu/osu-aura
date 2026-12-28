@@ -109,6 +109,10 @@ pub fn advise_refs(notes: &[&AnalyzerNote], area: Option<&TabletAreaPrefs>) -> T
         area_h: 0.0,
         source: String::new(),
         code: "no_area".into(),
+        abstain: true,
+        abstain_reason: "no_area".into(),
+        experimental_code: String::new(),
+        model: "heuristic_v1_unvalidated".into(),
         rec_w: 0.0,
         rec_h: 0.0,
         delta_pct: 0.0,
@@ -124,6 +128,8 @@ pub fn advise_refs(notes: &[&AnalyzerNote], area: Option<&TabletAreaPrefs>) -> T
 
     let Some(area) = area.filter(|a| a.valid()) else {
         advice.code = "no_area".into();
+        advice.abstain = true;
+        advice.abstain_reason = "no_area".into();
         return advice;
     };
     advice.have_area = true;
@@ -135,24 +141,30 @@ pub fn advise_refs(notes: &[&AnalyzerNote], area: Option<&TabletAreaPrefs>) -> T
 
     if total < NOTES_NEEDED {
         advice.code = "collecting".into();
+        advice.abstain = true;
+        advice.abstain_reason = "collecting".into();
         return advice;
     }
 
+    // The heuristic relation "area size -> precision/speed" is not validated on
+    // a pre-registered pilot, so the advisor abstains from issuing a
+    // recommendation. The computed class/size change is exposed only as an
+    // explicitly unvalidated experimental estimate (`experimental_code`).
     let high_speed = speed_pressure > PRESSURE_THRESHOLD;
     let high_prec = precision_pressure > PRESSURE_THRESHOLD;
     let factor = if high_speed && high_prec {
-        advice.code = "balanced".into();
+        advice.experimental_code = "balanced".into();
         1.0
     } else if high_speed && speed_pressure >= precision_pressure {
-        advice.code = "shrink".into();
+        advice.experimental_code = "shrink".into();
         let step = ((speed_pressure - PRESSURE_THRESHOLD) * 0.45 + 0.03).clamp(0.04, 0.15);
         1.0 - step
     } else if high_prec {
-        advice.code = "enlarge".into();
+        advice.experimental_code = "enlarge".into();
         let step = ((precision_pressure - PRESSURE_THRESHOLD) * 0.45 + 0.03).clamp(0.04, 0.15);
         1.0 + step
     } else {
-        advice.code = "keep".into();
+        advice.experimental_code = "keep".into();
         1.0
     };
 
@@ -161,6 +173,9 @@ pub fn advise_refs(notes: &[&AnalyzerNote], area: Option<&TabletAreaPrefs>) -> T
         advice.rec_h = ((area.height * factor) * 10.0).round() / 10.0;
         advice.delta_pct = (((factor - 1.0) * 100.0) * 10.0).round() / 10.0;
     }
+    advice.code = "abstain".into();
+    advice.abstain = true;
+    advice.abstain_reason = "no_validated_model".into();
     advice
 }
 

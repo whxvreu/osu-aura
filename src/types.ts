@@ -111,6 +111,10 @@ export interface TabletAdvice {
   areaH: number;
   source: string;
   code: string;
+  abstain?: boolean;
+  abstainReason?: string;
+  experimentalCode?: string;
+  model?: string;
   recW: number;
   recH: number;
   deltaPct: number;
@@ -140,6 +144,7 @@ export interface AnalyzerQuality {
   estimatedNotes: number;
   estimatedHits: number;
   estimatedMisses: number;
+  flags?: string[];
 }
 
 export interface AnalyzerSummary {
@@ -203,6 +208,10 @@ export const EMPTY_ADVICE: TabletAdvice = {
   areaH: 0,
   source: "",
   code: "no_area",
+  abstain: true,
+  abstainReason: "no_area",
+  experimentalCode: "",
+  model: "heuristic_v1_unvalidated",
   recW: 0,
   recH: 0,
   deltaPct: 0,
@@ -228,6 +237,7 @@ export const EMPTY_ANALYZER: AnalyzerSummary = {
     estimatedNotes: 0,
     estimatedHits: 0,
     estimatedMisses: 0,
+    flags: [],
   },
   source: "live",
   active: false,

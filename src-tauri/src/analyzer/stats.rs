@@ -232,6 +232,33 @@ pub fn recompute_core(summary: &mut crate::model::Analyzer, notes: &[crate::mode
             on == summary.notes && oh == summary.hits && om == summary.misses,
         );
     }
+    let mut flags: Vec<String> = Vec::new();
+    if summary.quality.label != "demo" {
+        match summary.quality.counts_match {
+            Some(false) => flags.push("counts_mismatch".into()),
+            None => flags.push("counts_unknown".into()),
+            Some(true) => {}
+        }
+        if ts.n == 0 {
+            flags.push("timing_missing".into());
+        } else if ts.n < MIN_SAMPLES_OK {
+            flags.push("timing_insufficient".into());
+        }
+        if !hits.is_empty() && aims.is_empty() {
+            flags.push("cursor_missing".into());
+        }
+        if summary.quality.clock_source == "memory_audio_time"
+            || summary.quality.clock_source == "memory_play_time"
+        {
+            flags.push("live_clock_unverified".into());
+        }
+        match summary.quality.notes_source.as_str() {
+            "live_memory" => flags.push("live_events_unverified".into()),
+            "replay_frames" => flags.push("replay_frame_quantization".into()),
+            _ => {}
+        }
+    }
+    summary.quality.flags = flags;
 }
 
 #[cfg(test)]
@@ -318,6 +345,8 @@ mod tests {
         assert_eq!(a.quality.label, "estimated");
         assert_eq!(a.quality.estimated_hits, 2);
         assert_eq!(a.quality.counts_match, Some(false));
+        assert!(a.quality.flags.contains(&"counts_mismatch".to_string()));
+        assert!(a.quality.flags.contains(&"timing_insufficient".to_string()));
         assert!(a.late_share > 0.49 && a.late_share < 0.51);
     }
 

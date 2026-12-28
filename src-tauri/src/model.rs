@@ -185,8 +185,17 @@ pub struct TabletAdvice {
     pub area_w: f32,
     pub area_h: f32,
     pub source: String,
-    /// "no_area" | "collecting" | "aspect" | "keep" | "shrink" | "enlarge" | "balanced"
+    /// "no_area" | "collecting" | "abstain"
     pub code: String,
+    /// True when no recommendation is issued (including unvalidated model).
+    pub abstain: bool,
+    /// "no_area" | "collecting" | "no_validated_model" | "insufficient_quality"
+    pub abstain_reason: String,
+    /// Experimental heuristic class ("keep" | "shrink" | "enlarge" | "balanced"),
+    /// shown only as a descriptive unvalidated estimate, never as advice.
+    pub experimental_code: String,
+    /// Identifier of the model behind the numbers ("heuristic_v1_unvalidated").
+    pub model: String,
     pub rec_w: f32,
     pub rec_h: f32,
     pub delta_pct: f32,
@@ -224,6 +233,9 @@ pub struct AnalyzerQuality {
     pub estimated_notes: u32,
     pub estimated_hits: u32,
     pub estimated_misses: u32,
+    /// Data-quality gate codes (e.g. "counts_mismatch", "timing_insufficient",
+    /// "cursor_missing", "live_clock_unverified", "replay_frame_quantization").
+    pub flags: Vec<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]

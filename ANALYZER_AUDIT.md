@@ -496,10 +496,16 @@ hub.rs Snapshot.analyzer ──(Tauri state emit, 33 мс в игре / 200 / 50
 - `tablet.rs` использует ту же линейно-интерполированную функцию перцентилей, что и статистика.
 - Тесты: миграция v1 + пересчёт, усечение с сохранением полной сводки, legacy-усечённая сессия без пересчёта, `recompute_core`.
 
+### Milestone 6 (v1.1.7, текущий)
+- **Tablet Advisor abstain**: `TabletAdvice` получил `abstain`, `abstain_reason`, `experimental_code`, `model = "heuristic_v1_unvalidated"`. Без валидированной модели совет больше не выдаётся: `code = "abstain"` (`no_validated_model`), старые классы (`keep/shrink/enlarge/balanced`) остаются только как явно экспериментальная оценка (`experimental_code`, `rec_w/rec_h/delta_pct`). `no_area`/`collecting` также помечены как abstain. Причинные формулировки («рука не успевает», «точности не хватает», «увеличь область — станет точнее») удалены из UI-текстов; остались описательные числа и явная оговорка, что связь не проверена.
+- **DQ-гейты**: `AnalyzerQuality.flags` с кодами `counts_mismatch`, `counts_unknown`, `timing_missing`, `timing_insufficient`, `cursor_missing`, `live_clock_unverified`, `live_events_unverified`, `replay_frame_quantization`. Флаги считаются в `build_quality` (live/replay/demo) и пересчитываются в `stats::recompute_core`; UI показывает их предупреждающими чипами и в tooltip качества/флагах.
+- Обновлены TS-типы (`TabletAdvice`, `AnalyzerQuality`, `EMPTY_*`), `analyzerText` (переводы флагов, abstain-заголовки/пояснения), стили чипов.
+- Тесты: проверка abstain для no_area/collecting/no_validated_model, experimental_code для keep/enlarge, DQ-флагов.
+
 ### Ещё не проверено/не сделано (честно)
 - Семантика `hit_errors`/`audio_time`/`play_time`/`retries` на живой osu!stable всё ещё не подтверждена контролируемым забегом; `countsMatch` — метаданные, не гарантия.
 - Полные правила слайдеров (тики/концы/повторы judgement), notelock, spinner judgement и учёт слайдеров в notes не реализованы — только метаданные длительности/повторов.
-- Tablet Advisor остаётся экспериментальной эвристикой без валидированной модели/abstain по данным; причинные тексты заменены оговоркой, но модель не переписана.
+- Tablet Advisor теперь формально abstain (`no_validated_model`) и не содержит причинных обещаний, но сама модель/пилот валидации всё ещё не построены; экспериментальные индексы — прежняя невалидированная эвристика.
 - Пространственная неопределённость — приближённая оценка (не статистический доверительный интервал); калибровка playfield/DPI не проверена на реальном окне.
 - История хранит raw-метаданные и наблюдаемый список `hit_errors`, но не хранит сырой cursor-track/покадровые события live; пересчёт ограничен core-метриками из notes (плюс пометка усечения).
 - Live/replay parity на одном и том же забеге не проверялась.
