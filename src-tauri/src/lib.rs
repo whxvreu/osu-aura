@@ -189,6 +189,7 @@ pub fn run() {
             analyzer::live::analyzer_history,
             analyzer::live::analyzer_history_get,
             analyzer::live::analyze_latest_replay,
+      analyzer::live::analyze_replay_bytes,
             analyzer::live::set_tablet_area,
             analyzer::live::detect_tablet_area,
             analyzer::live::open_analyzer,

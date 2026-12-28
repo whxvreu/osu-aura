@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ChangeEvent } from "react";
 import { api } from "../api";
 import {
   adviceHeadline,
@@ -61,6 +62,36 @@ const RU = {
   source: "Источник",
   archiveTruncated: (archived: number, total: number) =>
     `В архиве сохранено ${archived} из ${total} нот (сводка — по полной сессии)`,
+  uploadReplay: "Загрузить реплей",
+  uploadingReplay: "Анализирую…",
+  replayLoaded: (name: string) => `Реплей загружен: ${name}`,
+  replayBadFile: "Выбери файл реплея osu! (.osr).",
+  replayErr: (code: string): string => {
+    switch (code) {
+      case "osu_dir_not_found":
+        return "Не найдена папка osu! (Songs). Проверь установку osu!.";
+      case "map_not_found":
+        return "Карта для этого реплея не найдена в osu!\\Songs или osu!.db.";
+      case "map_parse":
+        return "Не удалось разобрать файл карты (.osu).";
+      case "mode":
+        return "Поддерживается только osu!standard (mode 0).";
+      case "format":
+        return "Файл не похож на реплей osu!stable (.osr).";
+      case "lzma":
+        return "Не удалось распаковать данные реплея.";
+      case "empty":
+        return "В реплее слишком мало кадров или он пуст.";
+      case "size":
+        return "Файл реплея пустой или слишком большой (макс. 32 МБ).";
+      case "upload_decode":
+        return "Ошибка передачи файла.";
+      case "open":
+        return "Не удалось открыть файл.";
+      default:
+        return "Не удалось разобрать реплей.";
+    }
+  },
   speedPressure: "Скорость",
   precisionPressure: "Точность",
   saved: "Сохранено",
@@ -135,6 +166,36 @@ const EN: typeof RU = {
   source: "Source",
   archiveTruncated: (archived: number, total: number) =>
     `Archive stores ${archived} of ${total} notes (summary uses the full session)`,
+  uploadReplay: "Load replay",
+  uploadingReplay: "Analyzing…",
+  replayLoaded: (name: string) => `Replay loaded: ${name}`,
+  replayBadFile: "Pick an osu! replay file (.osr).",
+  replayErr: (code: string): string => {
+    switch (code) {
+      case "osu_dir_not_found":
+        return "osu! folder (Songs) not found. Check your osu! installation.";
+      case "map_not_found":
+        return "Beatmap for this replay was not found in osu!\\Songs or osu!.db.";
+      case "map_parse":
+        return "Could not parse the beatmap file (.osu).";
+      case "mode":
+        return "Only osu!standard (mode 0) is supported.";
+      case "format":
+        return "The file does not look like an osu!stable replay (.osr).";
+      case "lzma":
+        return "Could not decompress the replay data.";
+      case "empty":
+        return "The replay has too few frames or is empty.";
+      case "size":
+        return "The replay file is empty or too large (max 32 MB).";
+      case "upload_decode":
+        return "File transfer failed.";
+      case "open":
+        return "Could not open the file.";
+      default:
+        return "Could not parse the replay.";
+    }
+  },
   speedPressure: "Speed",
   precisionPressure: "Precision",
   saved: "Saved",
@@ -208,6 +269,8 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
   const [historyReport, setHistoryReport] = useState<AnalyzerReport | null>(null);
   const [detect, setDetect] = useState<DetectResult | null>(null);
   const [detecting, setDetecting] = useState(false);
+  const [uploadingReplay, setUploadingReplay] = useState(false);
+  const replayInputRef = useRef<HTMLInputElement | null>(null);
   const [wInput, setWInput] = useState("");
   const [hInput, setHInput] = useState("");
   const [message, setMessage] = useState<string | null>(null);
@@ -364,6 +427,46 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
     }
   };
 
+  const onReplayFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".osr")) {
+      flash(T.replayBadFile);
+      return;
+    }
+    if (file.size <= 0 || file.size > 32 * 1024 * 1024) {
+      flash(T.replayErr("size"));
+      return;
+    }
+    setUploadingReplay(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result ?? ""));
+        fr.onerror = () => reject(new Error("upload_decode"));
+        fr.readAsDataURL(file);
+      });
+      const comma = dataUrl.indexOf(",");
+      const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : "";
+      if (!b64) throw new Error("upload_decode");
+      const rep = await api.analyzeReplayBytes(b64, file.name);
+      touchedHistory.current = true;
+      selectedIdRef.current = null;
+      setSelectedId(null);
+      setHistoryReport(null);
+      setLiveReport(rep);
+      void refresh();
+      flash(T.replayLoaded(file.name));
+    } catch (err) {
+      const code = typeof err === "string" ? err : err instanceof Error ? err.message : "";
+      flash(T.replayErr(code));
+    } finally {
+      setUploadingReplay(false);
+    }
+  };
+
   const source = summary?.source ?? "live";
   const pillText = isHistory
     ? T.archivePill
@@ -441,6 +544,23 @@ export function AnalyzerBody({ variant = "window" }: { variant?: "window" | "isl
           <div className="an-card__head">
             <span className="an-card__title">{T.session}</span>
             <span className={`an-pill ${pillClass}`}>{pillText}</span>
+          </div>
+          <div className="an-upload">
+            <input
+              ref={replayInputRef}
+              type="file"
+              accept=".osr"
+              style={{ display: "none" }}
+              onChange={(e) => void onReplayFile(e)}
+            />
+            <button
+              type="button"
+              className="an-btn"
+              disabled={uploadingReplay}
+              onClick={() => replayInputRef.current?.click()}
+            >
+              {uploadingReplay ? T.uploadingReplay : T.uploadReplay}
+            </button>
           </div>
           {!summary || summary.notes === 0 ? (
             <p className="an-empty">{T.noSession}</p>

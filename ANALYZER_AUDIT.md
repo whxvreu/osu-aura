@@ -502,6 +502,11 @@ hub.rs Snapshot.analyzer ──(Tauri state emit, 33 мс в игре / 200 / 50
 - Обновлены TS-типы (`TabletAdvice`, `AnalyzerQuality`, `EMPTY_*`), `analyzerText` (переводы флагов, abstain-заголовки/пояснения), стили чипов.
 - Тесты: проверка abstain для no_area/collecting/no_validated_model, experimental_code для keep/enlarge, DQ-флагов.
 
+### Milestone 7 (v1.1.8, текущий)
+- **Загрузка произвольного реплея в Analyzer**: кнопка «Загрузить реплей» в карточке сессии (`AnalyzerBody`), выбор `.osr` через файловый диалог WebView, чтение в base64 (`FileReader`) и новая async-команда `analyze_replay_bytes(data_b64, file_name)`.
+- Backend: проверка размера (≤32 МБ), base64-decode, безопасный временный путь в `%TEMP%/osu-aura-replays` (санитизация имени, без `..`/разделителей, удаление после анализа), поиск карты по MD5 из `.osr` в `osu!.db`/`Songs` (с fallback без `osu!.db`), анализ тем же `replay::analyze_file`, показ результата в Analyzer и запоминание исходного имени файла в `replayFile`. Ошибки (`map_not_found`, `format`, `lzma`, `mode`, `size` и т.д.) переводятся в понятные сообщения в UI.
+- Тест на санитизацию/безопасность temp-пути; обновлены `api.ts`, типы/строки RU/EN, стили.
+
 ### Ещё не проверено/не сделано (честно)
 - Семантика `hit_errors`/`audio_time`/`play_time`/`retries` на живой osu!stable всё ещё не подтверждена контролируемым забегом; `countsMatch` — метаданные, не гарантия.
 - Полные правила слайдеров (тики/концы/повторы judgement), notelock, spinner judgement и учёт слайдеров в notes не реализованы — только метаданные длительности/повторов.

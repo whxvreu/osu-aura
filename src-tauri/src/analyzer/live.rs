@@ -1115,18 +1115,122 @@ fn analyze_latest_replay_impl(app: &AppHandle) -> Result<AnalyzerReport, String>
         .map(|s| s.map_md5().to_string())
         .unwrap_or_default();
     let area = prefs_area(&state);
-    let mut report =
-        super::replay::analyze_latest(&osu_dir, &songs_dir, &prefer_md5, area.as_ref())?;
+    let report = super::replay::analyze_latest(&osu_dir, &songs_dir, &prefer_md5, area.as_ref())?;
+    Ok(finish_replay_report(&state, report, area.as_ref()))
+}
+
+fn finish_replay_report(
+    state: &AppState,
+    mut report: AnalyzerReport,
+    area: Option<&TabletAreaPrefs>,
+) -> AnalyzerReport {
     if let Ok(mut rv) = state.replay_view.lock() {
         *rv = Some(report.clone());
     }
-    invalidate_advice(&state);
+    invalidate_advice(state);
     // Return the report with aggregate advice applied, same as analyzer_report.
     if let Ok(sess) = state.analyzer.lock() {
-        let adv = advice_fresh(&state, &sess, area.as_ref(), Some(&report.notes));
+        let adv = advice_fresh(state, &sess, area, Some(&report.notes));
         apply_advice(&mut report.summary, &adv);
     }
-    Ok(report)
+    report
+}
+
+/// Builds a safe temp path for an uploaded replay, keeping a readable part of
+/// the original file name for diagnostics.
+fn uploaded_replay_path(file_name: Option<&str>) -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    let mut safe = String::new();
+    if let Some(name) = file_name {
+        for ch in name.chars().take(80) {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '(' | ')' | '[' | ']' | ' ') {
+                safe.push(ch);
+            } else {
+                safe.push('_');
+            }
+        }
+    }
+    let safe = safe.trim();
+    let stem = if safe.is_empty() {
+        format!("upload_{}_{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed))
+    } else {
+        format!(
+            "upload_{}_{}_{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed),
+            safe
+        )
+    };
+    let dir = std::env::temp_dir().join("osu-aura-replays");
+    let _ = std::fs::create_dir_all(&dir);
+    dir.join(format!("{stem}.osr"))
+}
+
+/// Analyzes an uploaded `.osr` replay passed from the frontend as base64.
+/// The file is written to a temporary path only for the duration of analysis
+/// and removed afterwards; the map is looked up by the replay's MD5 exactly
+/// like for a local replay.
+#[tauri::command]
+pub async fn analyze_replay_bytes(
+    app: AppHandle,
+    data_b64: String,
+    file_name: Option<String>,
+) -> Result<AnalyzerReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        analyze_replay_bytes_impl(&app, &data_b64, file_name.as_deref())
+    })
+    .await
+    .map_err(|e| format!("analyze replay task: {e}"))?
+}
+
+fn analyze_replay_bytes_impl(
+    app: &AppHandle,
+    data_b64: &str,
+    file_name: Option<&str>,
+) -> Result<AnalyzerReport, String> {
+    // Reject absurd payloads before allocating the decoded buffer.
+    if data_b64.len() > 46 * 1024 * 1024 {
+        return Err("size".into());
+    }
+    let data = {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD
+            .decode(data_b64.as_bytes())
+            .map_err(|_| "upload_decode".to_string())?
+    };
+    if data.len() < 32 || data.len() > 32 * 1024 * 1024 {
+        return Err("size".into());
+    }
+    let state = app.state::<AppState>();
+    let osu_opt = crate::hub::discover_osu_dir();
+    let songs_dir = state
+        .songs_dir
+        .lock()
+        .ok()
+        .map(|p| p.clone())
+        .filter(|p| p.is_dir())
+        .or_else(|| osu_opt.as_ref().map(|d| d.join("Songs")))
+        .filter(|p| p.is_dir())
+        .ok_or_else(|| "osu_dir_not_found".to_string())?;
+    let osu_dir = osu_opt.unwrap_or_else(|| {
+        songs_dir
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| songs_dir.clone())
+    });
+    let area = prefs_area(&state);
+    let path = uploaded_replay_path(file_name);
+    std::fs::write(&path, &data).map_err(|_| "open".to_string())?;
+    let result = super::replay::analyze_file(&path, &osu_dir, &songs_dir, area.as_ref());
+    let _ = std::fs::remove_file(&path);
+    let mut report = result?;
+    if let Some(name) = file_name {
+        if !name.trim().is_empty() {
+            report.summary.replay_file = name.to_string();
+        }
+    }
+    Ok(finish_replay_report(&state, report, area.as_ref()))
 }
 
 #[tauri::command]
@@ -1363,6 +1467,18 @@ mod tests {
             );
             break;
         }
+    }
+
+    #[test]
+    fn uploaded_replay_path_is_sanitized_and_bounded() {
+        let p = uploaded_replay_path(Some("../../evil name [1].osr"));
+        assert!(p.to_string_lossy().contains("osu-aura-replays"));
+        let name = p.file_name().unwrap().to_string_lossy();
+        assert!(!name.contains(".."));
+        assert!(!name.contains('/') && !name.contains('\\'));
+        assert!(p.extension().map(|e| e == "osr").unwrap_or(false));
+        let empty = uploaded_replay_path(None);
+        assert!(empty.file_name().unwrap().to_string_lossy().ends_with(".osr"));
     }
 
     #[test]

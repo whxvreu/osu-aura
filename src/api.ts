@@ -531,6 +531,14 @@ export async function analyzeLatestReplay(): Promise<AnalyzerReport> {
   return invoke<AnalyzerReport>("analyze_latest_replay");
 }
 
+export async function analyzeReplayBytes(
+  dataB64: string,
+  fileName: string,
+): Promise<AnalyzerReport> {
+  if (!IS_TAURI) return mockAnalyzerReport();
+  return invoke<AnalyzerReport>("analyze_replay_bytes", { dataB64, fileName });
+}
+
 export async function useLiveAnalyzer(): Promise<AnalyzerSummary> {
   if (!IS_TAURI) return mock.snapshot().analyzer;
   return invoke<AnalyzerSummary>("analyzer_use_live");
@@ -616,6 +624,7 @@ export const api = {
   setTabletArea,
   detectTabletArea,
   analyzeLatestReplay,
+  analyzeReplayBytes,
   useLiveAnalyzer,
   openAnalyzer,
   minimizeAnalyzer,
